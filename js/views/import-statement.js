@@ -429,8 +429,9 @@ async function renderImportStatement(root, params) {
       list.push({ value: `r:${o.i}`, exact: o.m.amountCents === amt, d: near(o.m.date), label: `${o.name || o.m.description} · ${DateUtil.formatShort(o.m.date)} · ${Money.format(o.m.amountCents)} (de este estado de cuenta)` });
     }
     for (const t of allTx) {
-      if (t.type !== "expense" || t.accountId !== state.accountId) continue; // de cualquier mes, ya importado o registrado a mano
-      list.push({ value: `t:${t.id}`, exact: t.amountCents === amt, d: near(t.date), label: `${t.merchant || "Gasto"} · ${DateUtil.formatShort(t.date)} · ${Money.format(t.amountCents)}` });
+      if (t.type !== "expense") continue; // de cualquier mes y de cualquier cuenta (p. ej. lo pagaste en efectivo), ya importado o registrado a mano
+      const acc = t.accountId !== state.accountId ? accounts.find((a) => a.id === t.accountId) : null;
+      list.push({ value: `t:${t.id}`, exact: t.amountCents === amt, d: near(t.date), acct: acc ? acc.name : "", label: `${t.merchant || "Gasto"} · ${DateUtil.formatShort(t.date)} · ${Money.format(t.amountCents)}` });
     }
     list.sort((a, b) => (b.exact - a.exact) || (a.d - b.d));
     // Todos los del mismo monto (de cualquier mes) y, además, los 60 más cercanos en fecha
@@ -474,7 +475,7 @@ async function renderImportStatement(root, params) {
           el("span", { class: "imp-pick-radio", "aria-hidden": "true" }),
           el("span", { class: "imp-pick-label" }, [
             el("div", { class: "imp-dup-main" }, parts[0]),
-            el("div", { class: "field-hint" }, [parts[1], c.value.startsWith("r:") ? "Este estado" : ""].filter(Boolean).join(" · ")),
+            el("div", { class: "field-hint" }, [parts[1], c.value.startsWith("r:") ? "Este estado" : "", c.acct || ""].filter(Boolean).join(" · ")),
           ]),
           el("span", { class: "imp-pick-amt" }, parts[2] || ""),
         ]);
@@ -487,9 +488,44 @@ async function renderImportStatement(root, params) {
     useBtn.addEventListener("click", () => { row.reimbTarget = picked; close(); renderReviewKeepScroll(); });
     const closeBtn = el("button", { type: "button", class: "link-btn" }, "Cerrar");
     closeBtn.addEventListener("click", close);
+
+    // Registrar el gasto aquí mismo (p. ej. una comida que pagaste en efectivo y no habías registrado)
+    const newBtn = el("button", { type: "button", class: "imp-dup-btn", style: "width:100%;margin:6px 0;" }, "+ Registrar el gasto aquí");
+    const form = el("div", { class: "imp-share-panel", style: "display:none;" });
+    const fName = el("input", { class: "imp-cat", placeholder: "¿Qué fue? (ej. Comida)" });
+    const fAmt = el("input", { class: "imp-cat", type: "number", inputmode: "decimal", step: "0.01", value: (row.m.amountCents / 100).toFixed(2) });
+    const cashDefault = activeAccounts.find((a) => a.type === "cash") || activeAccounts.find((a) => a.id === state.accountId) || activeAccounts[0];
+    const fAcc = el("select", { class: "imp-cat" }, activeAccounts.map((a) => el("option", { value: a.id }, accountPickerLabel(a))));
+    if (cashDefault) fAcc.value = String(cashDefault.id);
+    const fDate = el("input", { class: "imp-cat", type: "date", value: row.m.date });
+    const fCat = el("select", { class: "imp-cat" }, [el("option", { value: "" }, "Sin categoría"), ...catOptions.map((c) => el("option", { value: c.id }, c.label))]);
+    const fSave = el("button", { type: "button", class: "btn", style: "width:100%;margin-top:8px;" }, "Guardar y usar este gasto");
+    const lab = (t) => el("div", { class: "field-hint", style: "margin:8px 0 2px;" }, t);
+    form.append(lab("Nombre"), fName, lab("Monto que pagaste"), fAmt, lab("Cuenta con la que pagaste"), fAcc, lab("Fecha"), fDate, lab("Categoría"), fCat, fSave);
+    newBtn.addEventListener("click", () => { form.style.display = form.style.display === "none" ? "block" : "none"; if (form.style.display === "block") fName.focus(); });
+    fSave.addEventListener("click", async () => {
+      const name = fName.value.trim();
+      const cents = Math.round(parseFloat(fAmt.value || "0") * 100);
+      if (!name) { toast("Escribe qué fue el gasto", "error"); return; }
+      if (!(cents > 0)) { toast("Escribe el monto del gasto", "error"); return; }
+      if (!fDate.value) { toast("Elige la fecha", "error"); return; }
+      fSave.disabled = true;
+      const record = {
+        type: "expense", amountCents: cents, accountId: parseInt(fAcc.value, 10), toAccountId: null,
+        categoryId: fCat.value ? parseInt(fCat.value, 10) : null, merchant: name, note: "", date: fDate.value,
+        isRecurring: false, recurringDay: null, attachment: null, source: "manual", pendingSplit: false,
+        createdAt: new Date().toISOString(),
+      };
+      const id = await saveTransactionWithBalances(record, null);
+      allTx.push({ ...record, id });
+      row.reimbTarget = `t:${id}`;
+      toast("Gasto registrado", "success");
+      close();
+      renderReviewKeepScroll();
+    });
     sheet.append(
       el("div", { class: "sheet-header" }, [el("h2", {}, "Elige el gasto"), closeBtn]),
-      search, chips, listBox, useBtn
+      search, chips, listBox, newBtn, form, useBtn
     );
     paint();
     if (typeof liftSheetAboveKeyboard === "function") liftSheetAboveKeyboard(backdrop, sheet);
@@ -878,6 +914,7 @@ async function renderImportStatement(root, params) {
           el("div", {}, [
             el("div", { class: "imp-dup-main" }, chosen ? clean(chosen) : "Aún no eliges el gasto"),
             ...(chosen && chosen.exact ? [el("span", { class: "imp-tag ok" }, "Mismo monto")] : []),
+            ...(chosen && chosen.acct ? [el("span", { class: "imp-tag", style: "margin-left:6px;" }, chosen.acct)] : []),
             ...(chosen && chosen.value.startsWith("r:") ? [el("span", { class: "imp-tag", style: "margin-left:6px;" }, "Este estado")] : []),
           ]),
           open,
