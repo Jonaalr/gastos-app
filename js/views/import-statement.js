@@ -102,6 +102,8 @@ async function renderImportStatement(root, params) {
     });
     return (sameBank || creditAccounts[0] || {}).id || null;
   };
+  // Descripciones tan genéricas que sirven para cualquier persona ("Pago cuenta de tercero"): no se recuerda a qué cuenta fueron
+  const isGenericTransferKey = (key) => /^(pago cuenta de tercero|pago cuenta tercero|transferencia|transferencias|interbancaria|transferencia interbancaria|spei enviado|spei recibido|spei|pago|abono|cargo|deposito|retiro)$/.test(String(key || "").trim());
   let catOptions = categoryOptions(expenseCategories);
   const incomeCategories = categories.filter((c) => c.kind === "income");
   let incomeCatOptions = categoryOptions(incomeCategories);
@@ -279,7 +281,7 @@ async function renderImportStatement(root, params) {
         // Otros movimientos: transferencia entre tus cuentas si lo marcaste antes para ese comercio.
         const cardPayment = m.kind === "transfer";
         const tkey = StatementImporters.merchantKey(m.description);
-        const rememberedId = transferMemory[tkey];
+        const rememberedId = isGenericTransferKey(tkey) ? null : transferMemory[tkey];
         const remembered = !cardPayment && rememberedId && activeAccounts.some((a) => a.id === rememberedId) ? rememberedId : null;
         const transfer = cardPayment || !!remembered;
         const refund = m.kind === "refund" && !transfer;
@@ -1545,7 +1547,7 @@ async function renderImportStatement(root, params) {
       // Recordar a qué cuenta fue cada transferencia entre tus cuentas
       const tmem = { ...(await DB.getMeta("transferAccounts", {})) };
       for (const r of chosen) {
-        if (r.transfer && !r.cardPayment && r.toAccountId && typeof r.xferChoice !== "number") tmem[StatementImporters.merchantKey(r.m.description)] = r.toAccountId;
+        if (r.transfer && !r.cardPayment && r.toAccountId && typeof r.xferChoice !== "number" && !isGenericTransferKey(StatementImporters.merchantKey(r.m.description))) tmem[StatementImporters.merchantKey(r.m.description)] = r.toAccountId;
       }
       await DB.setMeta("transferAccounts", tmem);
       // Recordar en qué cuenta te pagó cada persona (para sugerirla la próxima vez)
