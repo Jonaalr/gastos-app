@@ -686,6 +686,7 @@ async function renderImportStatement(root, params) {
         row.payId = t ? t.id : null;
         row.payMode = t && t.matches.length ? "existing" : "new";
         row.payExistingId = t && t.matches.length ? t.matches[0].id : null;
+        row.payDecided = false;
       } else {
         row.categoryId = row.refund ? null : StatementImporters.suggestCategoryId(m.description, expenseCategories, memory);
       }
@@ -787,19 +788,31 @@ async function renderImportStatement(root, params) {
         const t = targets.find((x) => x.id === pickEl.value);
         row.payMode = t && t.matches.length ? "existing" : "new";
         row.payExistingId = t && t.matches.length ? t.matches[0].id : null;
+        row.payDecided = false;
         renderReviewKeepScroll();
       });
       const kids = [el("div", { class: "field-hint", style: "margin:6px 0 4px;" }, row.refund ? "¿De qué préstamo es este pago?" : "¿A qué deuda es este abono?"), pickEl];
       if (cur && cur.matches.length) {
-        const mkMode = (mode, text) => {
-          const b = el("button", { type: "button", class: `imp-dup-btn${row.payMode === mode ? " primary" : ""}` }, text);
-          b.addEventListener("click", (e) => { e.preventDefault(); row.payMode = mode; renderReviewKeepScroll(); });
-          return b;
-        };
         const pay = cur.matches.find((p) => p.id === row.payExistingId) || cur.matches[0];
-        kids.push(el("div", { class: "field-hint", style: "margin:8px 0 4px;" }, `Ya tienes un pago registrado: ${DateUtil.formatShort(pay.date)} · ${Money.format(pay.amountCents)}`));
-        kids.push(el("div", { class: "imp-dup-btns" }, [mkMode("existing", "Es ese pago"), mkMode("new", "Es otro pago")]));
-        kids.push(el("div", { class: "field-hint", style: "margin-top:6px;" }, row.payMode === "existing" ? "No se registra otro pago: se une al que ya tienes." : "Se registrará como un pago nuevo."));
+        if (row.payDecided) {
+          // Ya elegiste: tira verde con "Cambiar" (como en gastos parecidos)
+          kids.length = 0;
+          const undo = el("button", { type: "button", class: "imp-dup-undo" }, "Cambiar");
+          undo.addEventListener("click", (e) => { e.preventDefault(); row.payDecided = false; renderReviewKeepScroll(); });
+          const txt = row.payMode === "existing"
+            ? `Unido a tu pago del ${DateUtil.formatShort(pay.date)} · ${cur.name}`
+            : `Pago nuevo de ${cur.name}`;
+          kids.push(el("div", { class: "imp-dup-strip ok" }, [el("span", { style: "flex:1;min-width:0;" }, `✓ ${txt}`), undo]));
+          kids.push(el("div", { class: "field-hint", style: "margin-top:6px;" }, row.payMode === "existing" ? "No se registra otro pago ni cambia el saldo de la cuenta." : "Se registra en Préstamos y deudas al importar."));
+        } else {
+          const mkMode = (mode, text) => {
+            const b = el("button", { type: "button", class: "imp-dup-btn" }, text);
+            b.addEventListener("click", (e) => { e.preventDefault(); row.payMode = mode; row.payDecided = true; renderReviewKeepScroll(); });
+            return b;
+          };
+          kids.push(el("div", { class: "field-hint", style: "margin:8px 0 4px;" }, `Ya tienes un pago registrado: ${DateUtil.formatShort(pay.date)} · ${Money.format(pay.amountCents)}`));
+          kids.push(el("div", { class: "imp-dup-btns" }, [mkMode("existing", "Es ese pago"), mkMode("new", "Es otro pago")]));
+        }
       } else {
         kids.push(el("div", { class: "field-hint", style: "margin-top:6px;" }, "No tienes un pago igual registrado: se registrará aquí y baja lo que falta."));
       }
