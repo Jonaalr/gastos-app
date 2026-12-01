@@ -67,7 +67,7 @@ function categoryOptions(categories) {
 
 async function renderImportStatement(root, params) {
   Router.guard = null;
-  const [accounts, categories, allTx, memory, installmentPlans, transferMemory, peopleList, loansList, debtsList] = await Promise.all([
+  const [accounts, categories, allTx, memory, installmentPlans, transferMemory, peopleList, loansList, debtsList, personPayAcc] = await Promise.all([
     DB.getAll("accounts"),
     DB.getAll("categories"),
     DB.getAll("transactions"),
@@ -77,6 +77,7 @@ async function renderImportStatement(root, params) {
     DB.getAll("people"),
     DB.getMeta("loans", []),
     DB.getMeta("debts", []),
+    DB.getMeta("personPayAccount", {}), // personId -> cuenta donde te pagó la última vez
   ]);
   peopleList.sort((a, b) => a.name.localeCompare(b.name));
   const activeAccounts = accounts.filter((a) => !a.archived).sort(accountPickerCompare);
@@ -699,7 +700,7 @@ async function renderImportStatement(root, params) {
             chk.checked = on;
             chk.addEventListener("change", () => {
               row.sharePaid = { ...(row.sharePaid || {}) };
-              if (chk.checked) row.sharePaid[pid] = state.accountId; else delete row.sharePaid[pid];
+              if (chk.checked) { const last = personPayAcc[pid]; row.sharePaid[pid] = last && activeAccounts.some((a) => a.id === last) ? last : state.accountId; } else delete row.sharePaid[pid];
               renderReviewKeepScroll();
             });
             const line = el("label", { class: `imp-share-paid${on ? " on" : ""}` }, [chk, el("span", { style: "flex:1;min-width:0;" }, `${person.name} · ${Money.format(parts[idx + 1])}`), el("span", {}, on ? "Ya pagó" : "Aún no")]);
@@ -708,7 +709,7 @@ async function renderImportStatement(root, params) {
               const sel = el("select", { class: "imp-cat", "aria-label": "Cuenta donde entró su pago" }, activeAccounts.map((a) => el("option", { value: a.id }, accountPickerLabel(a))));
               sel.value = String(paidAcc);
               sel.addEventListener("change", () => { row.sharePaid = { ...row.sharePaid, [pid]: parseInt(sel.value, 10) }; });
-              kids2.push(el("div", { class: "field-hint", style: "margin:4px 0 2px;" }, `¿En qué cuenta entró el pago de ${person.name}?`), sel);
+              kids2.push(el("div", { class: "field-hint", style: "margin:4px 0 2px;" }, `¿En qué cuenta entró el pago de ${person.name}?${personPayAcc[pid] === paidAcc ? " (la de la última vez)" : ""}`), sel);
             }
             return el("div", { class: "imp-share-paid-wrap" }, kids2);
           }).filter(Boolean),
@@ -1271,6 +1272,12 @@ async function renderImportStatement(root, params) {
         if (r.transfer && !r.cardPayment && r.toAccountId) tmem[StatementImporters.merchantKey(r.m.description)] = r.toAccountId;
       }
       await DB.setMeta("transferAccounts", tmem);
+      // Recordar en qué cuenta te pagó cada persona (para sugerirla la próxima vez)
+      const pmem = { ...(await DB.getMeta("personPayAccount", {})) };
+      for (const r of chosen) {
+        if (r.shared && r.sharePaid) for (const [pid, acc] of Object.entries(r.sharePaid)) if (acc) pmem[pid] = acc;
+      }
+      await DB.setMeta("personPayAccount", pmem);
 
       // Compras a meses confirmadas: crear el plan o avanzar su cuota actual
       const checkedPlans = (state.installments || []).filter((p) => p.checked);
