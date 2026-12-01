@@ -91,7 +91,16 @@ async function renderImportStatement(root, params) {
       const words = [a.bank, ...String(a.name || "").split(/\s+/)].map((w) => normTxt(w).replace(/[^a-z0-9]+/g, "")).filter((w) => w.length >= 2 && !["credito", "debito", "tarjeta"].includes(w));
       return words.some((w) => text.includes(" " + w + " "));
     });
-    return (hit || creditAccounts[0] || {}).id || null;
+    if (hit) return hit.id;
+    // Si no nombra ninguna: la tarjeta de crédito del mismo banco que el estado de cuenta (BBVA débito -> BBVA crédito)
+    const stmtAcc = accounts.find((a) => a.id === state.accountId);
+    const bankWords = [stmtAcc && stmtAcc.bank, stmtAcc && String(stmtAcc.name || "").split(/\s+/)[0], state.parsed && state.parsed.info && state.parsed.info.bank]
+      .map((w) => normTxt(w).replace(/[^a-z0-9]+/g, "")).filter((w) => w.length >= 2);
+    const sameBank = creditAccounts.find((a) => {
+      const words = [a.bank, String(a.name || "").split(/\s+/)[0]].map((w) => normTxt(w).replace(/[^a-z0-9]+/g, "")).filter((w) => w.length >= 2);
+      return words.some((w) => bankWords.includes(w));
+    });
+    return (sameBank || creditAccounts[0] || {}).id || null;
   };
   let catOptions = categoryOptions(expenseCategories);
   const incomeCategories = categories.filter((c) => c.kind === "income");
