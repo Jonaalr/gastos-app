@@ -975,6 +975,10 @@ async function renderImportStatement(root, params) {
       destSelect.addEventListener("change", () => { row.toAccountId = parseInt(destSelect.value, 10) || null; });
     }
 
+    const incomingTransfer = row.transfer && !row.cardPayment && m.kind === "refund";
+    const counterpart = row.transfer && !row.cardPayment
+      ? allTx.find((t) => t.type === "transfer" && t.amountCents === m.amountCents && Math.abs(DateUtil.daysBetween(t.date, m.date)) <= 3 && (incomingTransfer ? t.toAccountId === state.accountId : t.accountId === state.accountId))
+      : null;
     const amountClass = row.transfer ? "transfer" : row.refund ? "income" : "expense";
     const amountSign = row.transfer ? "⇄ " : row.refund ? "+" : "-";
     const wrap = el("div", { class: `imp-row${row.selected ? "" : " off"}` }, [
@@ -985,8 +989,9 @@ async function renderImportStatement(root, params) {
         ...(row.showDetail ? [detail] : []),
         ...(dupPanel ? [dupPanel] : []),
         ...(sharePanel ? [sharePanel] : []),
-        ...(destSelect ? [el("div", { class: "field-hint", style: "margin:6px 0 2px;" }, row.cardPayment ? "Tarjeta a la que se pagó" : "Cuenta a la que se fue")] : []),
+        ...(destSelect ? [el("div", { class: "field-hint", style: "margin:6px 0 2px;" }, row.cardPayment ? "Tarjeta a la que se pagó" : incomingTransfer ? "Cuenta de la que vino" : "Cuenta a la que se fue")] : []),
         ...(destSelect ? [destSelect] : []),
+        ...(destSelect && counterpart ? [el("div", { class: "field-hint", style: "margin:4px 0;color:var(--warn);" }, `Ya tienes una transferencia igual registrada (${DateUtil.formatShort(counterpart.date)}). Si es la misma, no la marques para no duplicarla.`)] : []),
         ...(row.transfer || row.reimburse || row.payLink || linkedId ? [] : [select]),
         ...(reimbursePanel ? [reimbursePanel] : []),
         ...(payPanel ? [payPanel] : []),
@@ -1261,8 +1266,9 @@ async function renderImportStatement(root, params) {
         idByRow[r.i] = await DB.add("transactions", {
           type: r.transfer ? "transfer" : r.refund ? "income" : "expense",
           amountCents: r.m.amountCents,
-          accountId: state.accountId,
-          toAccountId: r.transfer ? r.toAccountId : null,
+          // Transferencia que ENTRÓ a esta cuenta: sale de la otra cuenta y llega a esta
+          accountId: r.transfer && r.m.kind === "refund" && !r.cardPayment ? r.toAccountId : state.accountId,
+          toAccountId: r.transfer ? (r.m.kind === "refund" && !r.cardPayment ? state.accountId : r.toAccountId) : null,
           categoryId: r.transfer || r.reimburse ? null : r.categoryId,
           merchant: r.name && r.name.trim() ? r.name.trim() : r.m.description,
           note: [r.comment && r.comment.trim(), r.m.rawDescription.replace(/\s+/g, " ")].filter(Boolean).join(" · "),
