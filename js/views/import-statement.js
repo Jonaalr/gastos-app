@@ -674,6 +674,27 @@ async function renderImportStatement(root, params) {
     return (hits.find((a) => a.type !== "credit") || hits[0] || {}).id || null;
   }
 
+  /** Hoja para elegir el tipo del movimiento (ingreso, reembolso, pago de préstamo, entre mis cuentas…) */
+  function openTypeSheet(title, options, current, onPick) {
+    const backdrop = el("div", { class: "sheet-backdrop" });
+    const sheet = el("div", { class: "sheet imp-cep-sheet" });
+    backdrop.appendChild(sheet);
+    document.body.appendChild(backdrop);
+    const close = () => backdrop.remove();
+    backdrop.addEventListener("pointerdown", (e) => { if (e.target === backdrop) close(); });
+    const closeBtn = el("button", { type: "button", class: "link-btn" }, "Cerrar");
+    closeBtn.addEventListener("click", close);
+    const items = options.map(([key, label, desc]) => {
+      const b = el("button", { type: "button", class: `imp-pick-sheet-item${key === current ? " on" : ""}` }, [
+        el("span", { class: "imp-pick-radio", "aria-hidden": "true" }),
+        el("span", { class: "imp-pick-label" }, [el("div", { class: "imp-dup-main" }, label), el("div", { class: "field-hint" }, desc)]),
+      ]);
+      b.addEventListener("click", () => { close(); onPick(key); });
+      return b;
+    });
+    sheet.append(el("div", { class: "sheet-header" }, [el("h2", {}, title), closeBtn]), el("div", { class: "imp-pick-sheet-list", style: "margin-top:8px;" }, items));
+  }
+
   /** Copia un texto al portapapeles (con respaldo para navegadores que no dejan usar la API) */
   async function copyText(text) {
     try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* respaldo */ }
@@ -911,67 +932,55 @@ async function renderImportStatement(root, params) {
 
     // Transferencia entre tus cuentas (SPEI a otro banco, etc.): no es gasto ni ingreso
     const otherAccounts = activeAccounts.filter((a) => a.id !== state.accountId);
-    const transferBtn = el("button", { type: "button", class: `imp-share${row.transfer ? " on" : ""}` }, row.transfer ? "✓ Entre mis cuentas" : "Entre mis cuentas");
-    transferBtn.addEventListener("click", (e) => {
-      e.preventDefault();
+    const transferOn = () => {
       const key = StatementImporters.merchantKey(m.description);
-      if (!row.transfer) {
-        row.payLink = false;
-        row.transfer = true;
-        row.refund = false;
-        row.categoryId = null;
-        row.toAccountId = guessOwnAccount(row) || (otherAccounts[0] ? otherAccounts[0].id : null);
-        // Mismo comercio en los demás movimientos sin tocar
-        for (const other of state.rows) {
-          if (other !== row && !other.manual && !other.transfer && !other.cardPayment && StatementImporters.merchantKey(other.m.description) === key) {
-            other.transfer = true; other.refund = false; other.categoryId = null; other.toAccountId = row.toAccountId;
-          }
+      row.payLink = false;
+      row.reimburse = false;
+      row.transfer = true;
+      row.refund = false;
+      row.categoryId = null;
+      row.toAccountId = guessOwnAccount(row) || (otherAccounts[0] ? otherAccounts[0].id : null);
+      // Mismo comercio en los demás movimientos sin tocar
+      for (const other of state.rows) {
+        if (other !== row && !other.manual && !other.transfer && !other.cardPayment && StatementImporters.merchantKey(other.m.description) === key) {
+          other.transfer = true; other.refund = false; other.categoryId = null; other.toAccountId = row.toAccountId;
         }
-      } else {
-        row.transfer = false;
-        row.refund = m.kind === "refund";
-        row.toAccountId = null;
-        row.categoryId = row.refund ? null : StatementImporters.suggestCategoryId(m.description, expenseCategories, memory);
       }
-      renderReviewKeepScroll();
-    });
+    };
+    const transferOff = () => {
+      row.transfer = false;
+      row.refund = m.kind === "refund";
+      row.toAccountId = null;
+      row.categoryId = row.refund ? null : StatementImporters.suggestCategoryId(m.description, expenseCategories, memory);
+    };
 
     // Pago de un préstamo (te pagaron) o abono a una deuda (tú pagaste): se une al pago que ya registraste o se registra aquí
     const payTargetsNow = row.transfer || row.cardPayment || row.reimburse ? [] : payTargets(row);
-    const payBtn = payTargetsNow.length || row.payLink
-      ? el("button", { type: "button", class: `imp-share${row.payLink ? " on" : ""}` }, `${row.payLink ? "✓ " : ""}${row.refund ? "Pago de préstamo" : "Abono a deuda"}`)
-      : null;
-    if (payBtn) payBtn.addEventListener("click", (e) => {
-      e.preventDefault();
-      row.payLink = !row.payLink;
-      if (row.payLink) {
-        row.categoryId = null;
-        const t = payTargetsNow.find((x) => x.matches.length) || payTargetsNow[0];
-        row.payId = t ? t.id : null;
-        row.payMode = t && t.matches.length ? "existing" : "new";
-        row.payExistingId = t && t.matches.length ? t.matches[0].id : null;
-        row.payDecided = false;
-      } else {
-        row.categoryId = row.refund ? null : StatementImporters.suggestCategoryId(m.description, expenseCategories, memory);
-      }
-      renderReviewKeepScroll();
-    });
+    const payOn = () => {
+      const targets = payTargets({ refund: m.kind === "refund", m });
+      row.payLink = true;
+      row.categoryId = null;
+      const t = targets.find((x) => x.matches.length) || targets[0];
+      row.payId = t ? t.id : null;
+      row.payMode = t && t.matches.length ? "existing" : "new";
+      row.payExistingId = t && t.matches.length ? t.matches[0].id : null;
+      row.payDecided = false;
+    };
+    const payOff = () => {
+      row.payLink = false;
+      row.categoryId = row.refund ? null : StatementImporters.suggestCategoryId(m.description, expenseCategories, memory);
+    };
 
     // Abono de una persona (te pagó algo): reembolso ligado a ella, no ingreso
-    const reimburseBtn = el("button", { type: "button", class: `imp-share${row.reimburse ? " on" : ""}` }, row.reimburse ? "✓ Reembolso de…" : "Reembolso de…");
-    reimburseBtn.addEventListener("click", (e) => {
-      e.preventDefault();
-      row.reimburse = !row.reimburse;
-      if (row.reimburse) {
-        row.payLink = false;
-        row.transfer = false; row.refund = true; row.categoryId = null;
-        // Si hay un gasto con el mismo monto, se propone; tú puedes cambiarlo
-        const best = reimburseCandidates(row).find((c) => c.exact);
-        row.reimburseKind = best ? "expense" : "person";
-        row.reimbTarget = best ? best.value : "";
-      }
-      renderReviewKeepScroll();
-    });
+    const reimburseOn = () => {
+      row.reimburse = true;
+      row.payLink = false;
+      row.transfer = false; row.refund = true; row.categoryId = null;
+      // Si hay un gasto con el mismo monto, se propone; tú puedes cambiarlo
+      const best = reimburseCandidates(row).find((c) => c.exact);
+      row.reimburseKind = best ? "expense" : "person";
+      row.reimbTarget = best ? best.value : "";
+    };
 
     // Posible duplicado: una tira compacta; la abres para ver el gasto parecido y tú decides (nada se une solo)
     let dupPanel = null;
@@ -1030,14 +1039,38 @@ async function renderImportStatement(root, params) {
       dupPanel = el("div", { class: "imp-dup" }, kids);
     }
 
-    const tags = row.cardPayment ? [] : [transferBtn, ...(row.transfer || !row.refund ? [] : [reimburseBtn]), ...(payBtn ? [payBtn] : []), ...(row.transfer || row.payLink || row.refund ? [] : [shareBtn])];
+    // Tipo del movimiento: un solo botón "Tipo ▾" que abre una hoja con las opciones
+    const isIncomeKind = m.kind === "refund";
+    const curType = row.transfer ? "transfer" : row.reimburse ? "reimburse" : row.payLink ? "pay" : "base";
+    const typeLabels = {
+      base: isIncomeKind ? "Ingreso" : "Gasto",
+      reimburse: "Reembolso de…",
+      pay: isIncomeKind ? "Pago de préstamo" : "Abono a deuda",
+      transfer: "Entre mis cuentas",
+    };
+    const canPay = payTargets({ refund: isIncomeKind, m }).length > 0 || row.payLink;
+    const typeOptions = [
+      ["base", typeLabels.base, isIncomeKind ? "Dinero que ganaste o te dieron" : "Algo que compraste o pagaste"],
+      ...(isIncomeKind ? [["reimburse", "Reembolso de…", "Alguien te devolvió un gasto o su parte"]] : []),
+      ...(canPay ? [["pay", typeLabels.pay, isIncomeKind ? "Te pagan algo que prestaste" : "Pagas una deuda que registraste"]] : []),
+      ["transfer", "Entre mis cuentas", "Dinero que pasas de una cuenta tuya a otra; no es gasto ni ingreso"],
+    ];
+    const pickType = (t) => {
+      if (t === curType) return;
+      if (curType === "transfer") transferOff();
+      else if (curType === "pay") payOff();
+      else if (curType === "reimburse") row.reimburse = false;
+      if (t === "transfer") transferOn();
+      else if (t === "pay") payOn();
+      else if (t === "reimburse") reimburseOn();
+      renderReviewKeepScroll();
+    };
+    const typePill = row.cardPayment ? null : el("button", { type: "button", class: `imp-type-pill${curType === "base" ? "" : " set"}` }, `${typeLabels[curType]} ▾`);
+    if (typePill) typePill.addEventListener("click", (e) => { e.preventDefault(); openTypeSheet(isIncomeKind ? "¿Qué es este abono?" : "¿Qué es este cargo?", typeOptions, curType, pickType); });
+    const tags = row.cardPayment ? [] : [typePill, ...(row.transfer || row.payLink || row.refund ? [] : [shareBtn])];
     if (m.holder === "digital") tags.push(el("span", { class: "imp-tag" }, "Tarjeta digital"));
-    if (row.refund && !row.reimburse && !row.payLink) tags.push(el("span", { class: "imp-tag ok" }, "Ingreso"));
-    if (row.payLink) tags.push(el("span", { class: "imp-tag ok" }, row.refund ? "Pago de préstamo · no es ingreso" : "Abono a deuda"));
-    if (row.refund && row.reimburse) tags.push(el("span", { class: "imp-tag ok" }, "Reembolso · no es ingreso"));
     if (row.already) tags.push(el("span", { class: "imp-tag warn" }, "Ya importado"));
     if (row.cardPayment) tags.push(el("span", { class: "imp-tag" }, "Pago de tarjeta · no es gasto"));
-    else if (row.transfer) tags.push(el("span", { class: "imp-tag" }, "Entre mis cuentas · no es gasto"));
 
     // Tarjeta destino del pago (solo transferencias)
     const destList = row.cardPayment ? creditAccounts : otherAccounts;

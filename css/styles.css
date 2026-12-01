@@ -1606,3 +1606,9 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
 .imp-cep-label { grid-column: 1 / 2; font-size: 11px; color: var(--text-dim); }
 .imp-cep-value { grid-column: 1 / 2; font-size: 15px; font-weight: 700; word-break: break-all; }
 .imp-cep-copy { grid-column: 2 / 3; grid-row: 1 / 3; align-self: center; font-size: 12px; font-weight: 700; color: var(--accent, #1f8a35); }
+
+/* Importar: botón de tipo del movimiento ("Ingreso ▾") */
+.imp-type-pill { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; min-height: 34px; padding: 0 14px; border-radius: 99px; background: rgba(34, 197, 94, 0.18); color: #1f8a35; font-size: 13px; font-weight: 700; cursor: pointer; }
+.imp-type-pill.set { background: #1f8a35; color: #ffffff; }
+:root[data-theme="dark"] .imp-type-pill:not(.set) { color: #7fe08d; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .imp-type-pill:not(.set) { color: #7fe08d; } }
