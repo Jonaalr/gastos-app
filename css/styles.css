@@ -1547,3 +1547,12 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
 .imp-dup-btns { display: flex; gap: 8px; margin: 0; }
 .imp-dup-btn { all: unset; box-sizing: border-box; flex: 1; min-height: 44px; border-radius: 12px; background: var(--border); color: var(--text); font-size: 14px; font-weight: 600; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .imp-dup-btn.primary { background: var(--accent); color: #fff; font-weight: 700; }
+
+/* Importar: buscador de gasto para reembolsos */
+.imp-pick-search { width: 100%; box-sizing: border-box; }
+.imp-pick-chosen { margin: 6px 0 4px; font-weight: 600; color: var(--text); }
+.imp-pick-list { max-height: 232px; overflow-y: auto; border-radius: 12px; background: var(--fill); display: flex; flex-direction: column; }
+.imp-pick-item { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px; font-size: 14px; cursor: pointer; border-bottom: 1px solid var(--border); }
+.imp-pick-item:last-child { border-bottom: 0; }
+.imp-pick-item.on { background: rgba(92, 203, 108, 0.18); font-weight: 700; }
+.imp-pick-label { flex: 1; min-width: 0; word-break: break-word; }

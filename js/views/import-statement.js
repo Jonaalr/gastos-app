@@ -398,7 +398,7 @@ async function renderImportStatement(root, params) {
   }
 
   /** Gastos a los que puede corresponder un reembolso: los de este estado de cuenta y los que ya tienes en esta cuenta */
-  function reimburseCandidates(row) {
+  function reimburseCandidates(row, all = false) {
     const amt = row.m.amountCents;
     const near = (d) => Math.abs(DateUtil.daysBetween(d, row.m.date));
     const list = [];
@@ -412,7 +412,7 @@ async function renderImportStatement(root, params) {
     }
     list.sort((a, b) => (b.exact - a.exact) || (a.d - b.d));
     // Todos los del mismo monto (de cualquier mes) y, además, los 60 más cercanos en fecha
-    return list.filter((c, i) => c.exact || i < 60);
+    return all ? list : list.filter((c, i) => c.exact || i < 60);
   }
 
   function renderRow(row) {
@@ -630,14 +630,34 @@ async function renderImportStatement(root, params) {
         el("div", { class: "imp-dup-btns" }, [kindBtn("expense", "Un gasto"), kindBtn("person", "Una persona")]),
       ];
       if (kind === "expense") {
-        const cands = reimburseCandidates(row);
-        const expSel = el("select", { class: "imp-cat" }, [
-          el("option", { value: "" }, cands.length ? "Elige el gasto" : "No hay gastos para elegir"),
-          ...cands.map((c) => el("option", { value: c.value }, c.label)),
-        ]);
-        expSel.value = row.reimbTarget || "";
-        expSel.addEventListener("change", () => { row.reimbTarget = expSel.value; });
-        children.push(el("div", { class: "field-hint", style: "margin:8px 0 2px;" }, "¿De cuál gasto?"), expSel);
+        const fold = (x) => String(x).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+        const base = reimburseCandidates(row);
+        const everything = reimburseCandidates(row, true);
+        const search = el("input", { type: "search", class: "imp-cat imp-pick-search", placeholder: "Buscar gasto: nombre, monto o fecha", autocomplete: "off" });
+        const chosenLine = el("div", { class: "field-hint imp-pick-chosen" });
+        const listBox = el("div", { class: "imp-pick-list" });
+        const labelOf = (v) => (everything.find((c) => c.value === v) || {}).label || "";
+        const paintChosen = () => { chosenLine.textContent = row.reimbTarget ? `Elegido: ${labelOf(row.reimbTarget)}` : "Aún no eliges el gasto"; };
+        const paintList = () => {
+          const q = fold(search.value).split(/\s+/).filter(Boolean);
+          const shown = (q.length ? everything.filter((c) => q.every((w) => fold(c.label).includes(w))).slice(0, 80) : base);
+          listBox.innerHTML = "";
+          if (!shown.length) listBox.appendChild(el("div", { class: "field-hint", style: "padding:10px;" }, "No encontré gastos con eso"));
+          for (const c of shown) {
+            const on = row.reimbTarget === c.value;
+            const b = el("button", { type: "button", class: `imp-pick-item${on ? " on" : ""}` }, [
+              el("span", { class: "imp-pick-label" }, c.label.replace(" (de este estado de cuenta)", "")),
+              ...(c.value.startsWith("r:") ? [el("span", { class: "imp-tag" }, "Este estado")] : []),
+              ...(on ? [el("span", { "aria-hidden": "true" }, "✓")] : []),
+            ]);
+            b.addEventListener("click", (e) => { e.preventDefault(); row.reimbTarget = c.value; paintChosen(); paintList(); });
+            listBox.appendChild(b);
+          }
+        };
+        search.addEventListener("input", paintList);
+        paintChosen();
+        paintList();
+        children.push(el("div", { class: "field-hint", style: "margin:8px 0 2px;" }, "¿De cuál gasto?"), search, chosenLine, listBox);
       } else {
         const personSel = el("select", { class: "imp-cat" }, [
           el("option", { value: "" }, "Elige la persona"),
