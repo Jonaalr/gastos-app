@@ -415,6 +415,64 @@ async function renderImportStatement(root, params) {
     return all ? list : list.filter((c, i) => c.exact || i < 60);
   }
 
+  /** Hoja para elegir el gasto de un reembolso: buscador, filtros y lista */
+  function openExpensePicker(row, everything) {
+    const fold = (x) => String(x).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const backdrop = el("div", { class: "sheet-backdrop" });
+    const sheet = el("div", { class: "sheet imp-picker" });
+    backdrop.appendChild(sheet);
+    document.body.appendChild(backdrop);
+    let filter = everything.some((c) => c.exact) ? "exact" : "all";
+    let picked = row.reimbTarget || "";
+    const close = () => backdrop.remove();
+    backdrop.addEventListener("pointerdown", (e) => { if (e.target === backdrop) close(); });
+
+    const search = el("input", { type: "search", class: "imp-pick-search", placeholder: "Nombre, monto o fecha", autocomplete: "off" });
+    const chips = el("div", { class: "imp-pick-chips" });
+    const listBox = el("div", { class: "imp-pick-sheet-list" });
+    const useBtn = el("button", { type: "button", class: "btn", style: "width:100%;" }, "Usar este gasto");
+    const filters = [["exact", "Mismo monto"], ["stmt", "Este estado"], ["all", "Todos"]];
+
+    function paint() {
+      chips.innerHTML = "";
+      for (const [k, text] of filters) {
+        const b = el("button", { type: "button", class: `imp-pick-chip${filter === k ? " on" : ""}` }, text);
+        b.addEventListener("click", () => { filter = k; paint(); });
+        chips.appendChild(b);
+      }
+      const q = fold(search.value).split(/\s+/).filter(Boolean);
+      let shown = everything.filter((c) => (filter === "exact" ? c.exact : filter === "stmt" ? c.value.startsWith("r:") : true));
+      shown = shown.filter((c) => q.every((w) => fold(c.label).includes(w))).slice(0, 80);
+      listBox.innerHTML = "";
+      if (!shown.length) listBox.appendChild(el("div", { class: "field-hint", style: "padding:14px;" }, "No encontré gastos con eso. Prueba con otro filtro."));
+      for (const c of shown) {
+        const on = picked === c.value;
+        const parts = c.label.replace(" (de este estado de cuenta)", "").split(" · ");
+        const item = el("button", { type: "button", class: `imp-pick-sheet-item${on ? " on" : ""}` }, [
+          el("span", { class: "imp-pick-radio", "aria-hidden": "true" }),
+          el("span", { class: "imp-pick-label" }, [
+            el("div", { class: "imp-dup-main" }, parts[0]),
+            el("div", { class: "field-hint" }, [parts[1], c.value.startsWith("r:") ? "Este estado" : ""].filter(Boolean).join(" · ")),
+          ]),
+          el("span", { class: "imp-pick-amt" }, parts[2] || ""),
+        ]);
+        item.addEventListener("click", () => { picked = c.value; paint(); });
+        listBox.appendChild(item);
+      }
+      useBtn.disabled = !picked;
+    }
+    search.addEventListener("input", paint);
+    useBtn.addEventListener("click", () => { row.reimbTarget = picked; close(); renderReviewKeepScroll(); });
+    const closeBtn = el("button", { type: "button", class: "link-btn" }, "Cerrar");
+    closeBtn.addEventListener("click", close);
+    sheet.append(
+      el("div", { class: "sheet-header" }, [el("h2", {}, "Elige el gasto"), closeBtn]),
+      search, chips, listBox, useBtn
+    );
+    paint();
+    if (typeof liftSheetAboveKeyboard === "function") liftSheetAboveKeyboard(backdrop, sheet);
+  }
+
   function renderRow(row) {
     const m = row.m;
     const chk = el("input", { type: "checkbox" });
@@ -630,34 +688,20 @@ async function renderImportStatement(root, params) {
         el("div", { class: "imp-dup-btns" }, [kindBtn("expense", "Un gasto"), kindBtn("person", "Una persona")]),
       ];
       if (kind === "expense") {
-        const fold = (x) => String(x).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-        const base = reimburseCandidates(row);
         const everything = reimburseCandidates(row, true);
-        const search = el("input", { type: "search", class: "imp-cat imp-pick-search", placeholder: "Buscar gasto: nombre, monto o fecha", autocomplete: "off" });
-        const chosenLine = el("div", { class: "field-hint imp-pick-chosen" });
-        const listBox = el("div", { class: "imp-pick-list" });
-        const labelOf = (v) => (everything.find((c) => c.value === v) || {}).label || "";
-        const paintChosen = () => { chosenLine.textContent = row.reimbTarget ? `Elegido: ${labelOf(row.reimbTarget)}` : "Aún no eliges el gasto"; };
-        const paintList = () => {
-          const q = fold(search.value).split(/\s+/).filter(Boolean);
-          const shown = (q.length ? everything.filter((c) => q.every((w) => fold(c.label).includes(w))).slice(0, 80) : base);
-          listBox.innerHTML = "";
-          if (!shown.length) listBox.appendChild(el("div", { class: "field-hint", style: "padding:10px;" }, "No encontré gastos con eso"));
-          for (const c of shown) {
-            const on = row.reimbTarget === c.value;
-            const b = el("button", { type: "button", class: `imp-pick-item${on ? " on" : ""}` }, [
-              el("span", { class: "imp-pick-label" }, c.label.replace(" (de este estado de cuenta)", "")),
-              ...(c.value.startsWith("r:") ? [el("span", { class: "imp-tag" }, "Este estado")] : []),
-              ...(on ? [el("span", { "aria-hidden": "true" }, "✓")] : []),
-            ]);
-            b.addEventListener("click", (e) => { e.preventDefault(); row.reimbTarget = c.value; paintChosen(); paintList(); });
-            listBox.appendChild(b);
-          }
-        };
-        search.addEventListener("input", paintList);
-        paintChosen();
-        paintList();
-        children.push(el("div", { class: "field-hint", style: "margin:8px 0 2px;" }, "¿De cuál gasto?"), search, chosenLine, listBox);
+        const chosen = everything.find((c) => c.value === row.reimbTarget) || null;
+        const clean = (c) => c.label.replace(" (de este estado de cuenta)", "");
+        const open = el("button", { type: "button", class: "imp-dup-btn" }, chosen ? "Cambiar gasto" : "Elegir gasto");
+        open.addEventListener("click", (e) => { e.preventDefault(); openExpensePicker(row, everything); });
+        children.push(el("div", { class: `imp-pick-card${chosen ? " on" : ""}` }, [
+          el("div", { class: "imp-pick-k" }, chosen ? "Gasto elegido" : "Gasto del reembolso"),
+          el("div", {}, [
+            el("div", { class: "imp-dup-main" }, chosen ? clean(chosen) : "Aún no eliges el gasto"),
+            ...(chosen && chosen.exact ? [el("span", { class: "imp-tag ok" }, "Mismo monto")] : []),
+            ...(chosen && chosen.value.startsWith("r:") ? [el("span", { class: "imp-tag", style: "margin-left:6px;" }, "Este estado")] : []),
+          ]),
+          open,
+        ]));
       } else {
         const personSel = el("select", { class: "imp-cat" }, [
           el("option", { value: "" }, "Elige la persona"),

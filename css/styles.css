@@ -1556,3 +1556,22 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
 .imp-pick-item:last-child { border-bottom: 0; }
 .imp-pick-item.on { background: rgba(92, 203, 108, 0.18); font-weight: 700; }
 .imp-pick-label { flex: 1; min-width: 0; word-break: break-word; }
+
+/* Importar: elegir el gasto de un reembolso (tarjeta + hoja) */
+.imp-pick-card { margin-top: 8px; background: var(--fill); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 10px; border: 1.5px solid transparent; }
+.imp-pick-card.on { border-color: var(--accent); }
+.imp-pick-k { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-dim); }
+.imp-picker { display: flex; flex-direction: column; gap: 12px; max-height: 88vh; }
+.imp-picker .sheet-header { display: flex; justify-content: space-between; align-items: center; }
+.imp-pick-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.imp-pick-chip { all: unset; box-sizing: border-box; cursor: pointer; font-size: 13px; font-weight: 600; padding: 8px 14px; border-radius: 99px; background: var(--fill); color: var(--text); }
+.imp-pick-chip.on { background: var(--accent); color: #fff; font-weight: 700; }
+.imp-pick-sheet-list { display: flex; flex-direction: column; background: var(--fill); border-radius: 16px; overflow-y: auto; min-height: 120px; flex: 1; }
+.imp-pick-sheet-item { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 14px; border-bottom: 1px solid var(--border); cursor: pointer; }
+.imp-pick-sheet-item:last-child { border-bottom: 0; }
+.imp-pick-sheet-item.on { background: rgba(92, 203, 108, 0.14); }
+.imp-pick-radio { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--text-dim); box-sizing: border-box; flex: none; }
+.imp-pick-sheet-item.on .imp-pick-radio { border: 6px solid var(--accent); }
+.imp-pick-amt { font-weight: 700; font-size: 15px; white-space: nowrap; }
+.imp-picker .imp-pick-search { min-height: 48px; padding: 0 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--fill); color: var(--text); font-size: 16px; }
+.imp-picker .imp-pick-search:focus { outline: none; border-color: var(--accent); }
