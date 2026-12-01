@@ -277,6 +277,7 @@ async function renderImportStatement(root, params) {
           m,
           importKey,
           dup,
+          already: importedKeys.has(importKey), // este mismo movimiento ya se importó antes
           selected: false, // al abrir, nada seleccionado: marcas solo los que quieras importar
           refund,
           transfer,
@@ -355,6 +356,24 @@ async function renderImportStatement(root, params) {
       );
     }
     reviewBox.appendChild(summary);
+
+    // Aviso: este estado de cuenta (o parte de él) ya se importó antes
+    const nAlready = state.rows.filter((r) => r.already).length;
+    if (nAlready) {
+      const all = nAlready === state.rows.length;
+      const box = el("div", { class: "card imp-already" }, [
+        el("div", { style: "font-weight:700;margin-bottom:4px;" }, all ? "Este estado de cuenta ya lo importaste" : `${nAlready} de ${state.rows.length} movimientos ya los importaste`),
+        el("div", { class: "field-hint" }, state.allowRe
+          ? "Los ya importados están habilitados: si los vuelves a importar quedarán duplicados."
+          : all
+            ? "No hace falta importarlo otra vez: quedarían todos los cargos duplicados. Los movimientos están bloqueados."
+            : "Esos quedaron bloqueados para no duplicarlos; solo se importarán los nuevos."),
+      ]);
+      const toggle = el("button", { type: "button", class: "imp-dup-btn", style: "margin-top:8px;" }, state.allowRe ? "Volver a bloquear los ya importados" : "Importar de todos modos");
+      toggle.addEventListener("click", () => { state.allowRe = !state.allowRe; if (!state.allowRe) state.rows.forEach((r) => { if (r.already) r.selected = false; }); renderReviewKeepScroll(); });
+      box.appendChild(toggle);
+      reviewBox.appendChild(box);
+    }
 
     const installBox = renderInstallmentBox();
     if (installBox) reviewBox.appendChild(installBox);
@@ -559,6 +578,8 @@ async function renderImportStatement(root, params) {
     const m = row.m;
     const chk = el("input", { type: "checkbox" });
     chk.checked = row.selected;
+    const locked = row.already && !state.allowRe; // ya importado: bloqueado para no duplicar
+    if (locked) { chk.checked = false; chk.disabled = true; row.selected = false; }
     chk.addEventListener("change", () => { row.selected = chk.checked; wrap.classList.toggle("off", !row.selected); refreshBar(); });
 
     // Ingresos: categoría de ingreso (Sueldo, Regalo, Herencia…). Transferencias y reembolsos: sin categoría.
@@ -844,6 +865,7 @@ async function renderImportStatement(root, params) {
     if (row.refund && !row.reimburse && !row.payLink) tags.push(el("span", { class: "imp-tag ok" }, "Ingreso"));
     if (row.payLink) tags.push(el("span", { class: "imp-tag ok" }, row.refund ? "Pago de préstamo · no es ingreso" : "Abono a deuda"));
     if (row.refund && row.reimburse) tags.push(el("span", { class: "imp-tag ok" }, "Reembolso · no es ingreso"));
+    if (row.already) tags.push(el("span", { class: "imp-tag warn" }, "Ya importado"));
     if (row.cardPayment) tags.push(el("span", { class: "imp-tag" }, "Pago de tarjeta · no es gasto"));
     else if (row.transfer) tags.push(el("span", { class: "imp-tag" }, "Entre mis cuentas · no es gasto"));
 
@@ -981,13 +1003,13 @@ async function renderImportStatement(root, params) {
   }
 
   function setAll(value) {
-    state.rows.forEach((r) => { r.selected = value; });
+    state.rows.forEach((r) => { r.selected = value && !(r.already && !state.allowRe); });
     renderReviewKeepScroll();
   }
 
   // Lo que se importará: seleccionados, salvo pagos de tarjeta sin tarjeta destino
   function importable() {
-    return state.rows.filter((r) => r.selected && !(r.transfer && !r.toAccountId));
+    return state.rows.filter((r) => r.selected && !(r.already && !state.allowRe) && !(r.transfer && !r.toAccountId));
   }
 
   function refreshBar() {
@@ -1146,6 +1168,12 @@ async function renderImportStatement(root, params) {
     const problema = sinPersona ? "Elige de quién es cada reembolso" : sinGasto ? "Elige de qué gasto es cada reembolso" : gastoFuera ? "Un reembolso apunta a un gasto de este estado de cuenta que no marcaste para importar" : null;
     if (problema) {
       toast(problema, "error");
+      go.disabled = false;
+      go.textContent = "Importar";
+      return;
+    }
+    const reimp = chosen.filter((r) => r.already);
+    if (reimp.length && !confirm(`${reimp.length} movimiento${reimp.length === 1 ? "" : "s"} que ya importaste antes. Si continúas quedarán duplicados. ¿Importar de todos modos?`)) {
       go.disabled = false;
       go.textContent = "Importar";
       return;
