@@ -82,6 +82,16 @@ async function renderImportStatement(root, params) {
   const activeAccounts = accounts.filter((a) => !a.archived).sort(accountPickerCompare);
   const expenseCategories = categories.filter((c) => c.kind === "expense");
   const creditAccounts = activeAccounts.filter((a) => a.type === "credit");
+  // Tarjeta destino de un pago: la que se nombra en la descripción ("Pago a tarjeta de crédito Nu" → Nu); si no, la primera
+  const normTxt = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const guessCardForPayment = (m) => {
+    const text = " " + normTxt(`${m.description} ${m.rawDescription || ""}`).replace(/[^a-z0-9]+/g, " ") + " ";
+    const hit = creditAccounts.find((a) => {
+      const words = [a.bank, ...String(a.name || "").split(/\s+/)].map((w) => normTxt(w).replace(/[^a-z0-9]+/g, "")).filter((w) => w.length >= 2 && !["credito", "debito", "tarjeta"].includes(w));
+      return words.some((w) => text.includes(" " + w + " "));
+    });
+    return (hit || creditAccounts[0] || {}).id || null;
+  };
   let catOptions = categoryOptions(expenseCategories);
   const incomeCategories = categories.filter((c) => c.kind === "income");
   let incomeCatOptions = categoryOptions(incomeCategories);
@@ -270,7 +280,7 @@ async function renderImportStatement(root, params) {
           refund,
           transfer,
           cardPayment,
-          toAccountId: cardPayment ? (creditAccounts[0] || {}).id || null : remembered,
+          toAccountId: cardPayment ? guessCardForPayment(m) : remembered,
           categoryId: refund || transfer ? null : StatementImporters.suggestCategoryId(m.description, expenseCategories, memory),
           manual: false,
           shared: false,
