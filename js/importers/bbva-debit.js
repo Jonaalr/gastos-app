@@ -55,6 +55,14 @@
    * Asigna el signo de cada movimiento pendiente para que la cadena de saldos cuadre.
    * Devuelve un arreglo de signos (+1 abono, -1 cargo) o null si no hay una única solución.
    */
+  /** Pista del propio texto: +1 abono, -1 cargo, 0 no se sabe ("PAGO CUENTA DE TERCERO" puede ser de cualquiera de los dos) */
+  function hintSign(tail) {
+    const t = String(tail || "").toUpperCase();
+    if (/PAGO\s+DE\s+NOMINA|SPEI\s+RECIBIDO|DEPOSITO|DEP\.|ABONO|INTERESES/.test(t)) return 1;
+    if (/SPEI\s+ENVIADO|RECARGAS?|COMPRA|RETIRO|COMISION|DOMICILIACION|PAGO\s+TARJETA|PAGO\s+TDC|CARGO|ANUALIDAD/.test(t)) return -1;
+    return 0;
+  }
+
   function solveSigns(startCents, pending, targetCents) {
     const k = pending.length;
     const solutions = [];
@@ -62,10 +70,20 @@
       let sum = startCents;
       for (let j = 0; j < k; j++) sum += mask & (1 << j) ? pending[j].amountCents : -pending[j].amountCents;
       if (sum === targetCents) solutions.push(mask);
-      if (solutions.length > 1) return null;
+      if (solutions.length > 4096) return null;
     }
-    if (solutions.length !== 1) return null;
-    return pending.map((_, j) => (solutions[0] & (1 << j) ? 1 : -1));
+    if (!solutions.length) return null;
+    // Con varias soluciones posibles: se queda la que menos contradice lo que dice cada renglón (NOMINA/RECIBIDO = abono, ENVIADO/RECARGAS = cargo)
+    const hints = pending.map((p) => hintSign(p.tail));
+    const violations = (mask) => hints.reduce((n, h, j) => n + (h !== 0 && h !== (mask & (1 << j) ? 1 : -1) ? 1 : 0), 0);
+    let best = Infinity;
+    let bestMasks = [];
+    for (const mask of solutions) {
+      const v = violations(mask);
+      if (v < best) { best = v; bestMasks = [mask]; } else if (v === best) bestMasks.push(mask);
+    }
+    if (bestMasks.length !== 1) return null;
+    return pending.map((_, j) => (bestMasks[0] & (1 << j) ? 1 : -1));
   }
 
   function parse(lines) {
