@@ -667,11 +667,17 @@ async function renderImportStatement(root, params) {
 
   /** La otra cuenta tuya que nombra el movimiento ("Spei enviado mifel" -> tu cuenta Mifel); prefiere cuentas que no sean de crédito */
   function guessOwnAccount(row) {
-    const text = normTxt(`${row.m.description} ${row.m.rawDescription || ""}`).replace(/[^a-z0-9]+/g, " ");
-    const generic = new Set(["credito", "debito", "tarjeta", "cuenta", "ahorro", "ahorros", "efectivo", "banco", "bank", "digital", "mexico"]);
+    const clean = (x) => normTxt(x).replace(/[^a-z0-9]+/g, " ").trim();
+    const text = ` ${clean(`${row.m.description} ${row.m.rawDescription || ""}`)} `;
+    const flat = text.replace(/ /g, "");
+    // Palabras que salen en casi cualquier movimiento ("pago", "cuenta", "tercero"…) no identifican a un banco
+    const generic = new Set(["credito", "debito", "tarjeta", "cuenta", "cuentas", "ahorro", "ahorros", "efectivo", "banco", "bank", "digital", "mexico", "pago", "pagos", "tercero", "terceros", "rendimientos", "rendimiento", "transferencia", "spei", "enviado", "recibido", "interbancaria", "inversion", "inversiones", "nomina"]);
     const hits = activeAccounts.filter((a) => a.id !== state.accountId).filter((a) => {
-      const words = [a.bank, ...String(a.name || "").split(/\s+/)].map((w) => normTxt(w).replace(/[^a-z0-9]+/g, "")).filter((w) => w.length >= 2 && !generic.has(w));
-      return words.some((w) => (w.length >= 4 ? text.includes(w) : (" " + text + " ").includes(" " + w + " ")));
+      const phrases = [a.bank, a.name].map(clean).filter((x) => x.length >= 3);
+      const wholePhrase = phrases.some((ph) => text.includes(` ${ph} `) || flat.includes(ph.replace(/ /g, "")));
+      if (wholePhrase) return true;
+      const words = phrases.flatMap((ph) => ph.split(" ")).filter((w) => w.length >= 2 && !generic.has(w));
+      return words.some((w) => (w.length >= 4 ? text.includes(` ${w}`) || flat.includes(w) : text.includes(` ${w} `)));
     });
     return (hits.find((a) => a.type !== "credit") || hits[0] || {}).id || null;
   }
