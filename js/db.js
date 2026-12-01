@@ -160,7 +160,9 @@ const DB = {
   },
   async getAll(storeName) {
     const store = await tx(storeName);
-    return promisifyRequest(store.getAll());
+    const rows = await promisifyRequest(store.getAll());
+    if (storeName === "transactions") attachRefunds(rows);
+    return rows;
   },
   async delete(storeName, id) {
     const store = await tx(storeName, "readwrite");
@@ -276,3 +278,22 @@ function base64ToBlob(base64, mime) {
 }
 
 window.DB = DB;
+
+
+/**
+ * Reembolsos ligados a un gasto: cada gasto trae `refundedCents` (lo que ya te devolvieron).
+ * Es solo para calcular (no se guarda ni sale en los respaldos) y lo usa myShareCents.
+ */
+function attachRefunds(rows) {
+  const refunded = new Map();
+  for (const t of rows) {
+    if (t.type === "income" && t.reimbursement && t.reimbursesTxId) {
+      refunded.set(t.reimbursesTxId, (refunded.get(t.reimbursesTxId) || 0) + t.amountCents);
+    }
+  }
+  for (const t of rows) {
+    if (t.type !== "expense") continue;
+    const r = Math.min(refunded.get(t.id) || 0, t.amountCents);
+    Object.defineProperty(t, "refundedCents", { value: r, enumerable: false, writable: true, configurable: true });
+  }
+}

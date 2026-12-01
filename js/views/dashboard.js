@@ -422,7 +422,7 @@ function renderTxRow(t, catMap, accMap) {
     el("div", { class: "main" }, [
       el("div", { class: "title" }, isTransfer ? "Transferencia" : t.merchant || (cat ? cat.name : "Sin descripción")),
       el("div", { class: "meta" }, [
-        `${cat && !isTransfer ? cat.name + " · " : ""}${acc ? acc.name : "—"}${t.isRecurring ? " · domiciliado" : ""}${t.split ? ` · entre varios, tu parte ${Money.format(t.split.myShareCents)}` : ""}`,
+        `${cat && !isTransfer ? cat.name + " · " : ""}${acc ? acc.name : "—"}${t.isRecurring ? " · domiciliado" : ""}${t.split ? ` · entre varios, tu parte ${Money.format(myShareCents({ ...t, refundedCents: 0 }))}` : ""}${t.refundedCents ? ` · reembolsado ${Money.format(t.refundedCents)}, te costó ${Money.format(myShareCents(t))}` : ""}`,
         t.pendingSplit && !t.split ? el("span", { class: "pending-split" }, "Pendiente por repartir") : null,
       ]),
     ]),

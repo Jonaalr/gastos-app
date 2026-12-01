@@ -92,7 +92,11 @@ const DateUtil = {
 function myShareCents(t) {
   if (!t) return 0;
   if (t.type !== "expense") return t.amountCents;
-  return t.split ? t.split.myShareCents : t.amountCents;
+  const own = t.split ? t.split.myShareCents : t.amountCents;
+  // Si ya te devolvieron parte (o todo), tu gasto real es menor; con reparto, se descuenta en la misma proporción
+  const refunded = t.refundedCents || 0;
+  if (!refunded || !t.amountCents) return own;
+  return Math.max(0, Math.round(own * (1 - refunded / t.amountCents)));
 }
 
 /** Reparte un total en n partes iguales; los centavos sobrantes van a las primeras */
