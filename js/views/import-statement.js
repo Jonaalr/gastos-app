@@ -397,6 +397,22 @@ async function renderImportStatement(root, params) {
     ]);
   }
 
+  /** Gastos a los que puede corresponder un reembolso: los de este estado de cuenta y los que ya tienes en esta cuenta */
+  function reimburseCandidates(row) {
+    const amt = row.m.amountCents;
+    const near = (d) => Math.abs(DateUtil.daysBetween(d, row.m.date));
+    const list = [];
+    for (const o of state.rows) {
+      if (o.i === row.i || o.m.kind !== "charge" || o.refund) continue;
+      list.push({ value: `r:${o.i}`, exact: o.m.amountCents === amt, d: near(o.m.date), label: `${o.name || o.m.description} · ${DateUtil.formatShort(o.m.date)} · ${Money.format(o.m.amountCents)} (de este estado de cuenta)` });
+    }
+    for (const t of allTx) {
+      if (t.type !== "expense" || t.accountId !== state.accountId || t.importKey) continue;
+      list.push({ value: `t:${t.id}`, exact: t.amountCents === amt, d: near(t.date), label: `${t.merchant || "Gasto"} · ${DateUtil.formatShort(t.date)} · ${Money.format(t.amountCents)}` });
+    }
+    return list.sort((a, b) => (b.exact - a.exact) || (a.d - b.d)).slice(0, 60);
+  }
+
   function renderRow(row) {
     const m = row.m;
     const chk = el("input", { type: "checkbox" });
@@ -523,7 +539,13 @@ async function renderImportStatement(root, params) {
     reimburseBtn.addEventListener("click", (e) => {
       e.preventDefault();
       row.reimburse = !row.reimburse;
-      if (row.reimburse) { row.transfer = false; row.refund = true; row.categoryId = null; }
+      if (row.reimburse) {
+        row.transfer = false; row.refund = true; row.categoryId = null;
+        // Si hay un gasto con el mismo monto, se propone; tú puedes cambiarlo
+        const best = reimburseCandidates(row).find((c) => c.exact);
+        row.reimburseKind = best ? "expense" : "person";
+        row.reimbTarget = best ? best.value : "";
+      }
       renderReviewKeepScroll();
     });
 
@@ -595,23 +617,44 @@ async function renderImportStatement(root, params) {
     const destList = row.cardPayment ? creditAccounts : otherAccounts;
     let reimbursePanel = null;
     if (row.refund && row.reimburse) {
-      const personSel = el("select", { class: "imp-cat" }, [
-        el("option", { value: "" }, "Elige la persona"),
-        ...peopleList.map((p) => el("option", { value: String(p.id) }, p.name)),
-        el("option", { value: "__new" }, "+ Nueva persona"),
-      ]);
-      personSel.value = row.personChoice || "";
-      personSel.addEventListener("change", () => {
-        row.personChoice = personSel.value;
-        row.personId = personSel.value && personSel.value !== "__new" ? Number(personSel.value) : null;
-        renderReviewKeepScroll();
-      });
-      const children = [el("div", { class: "field-hint", style: "margin:6px 0 2px;" }, "Reembolso de"), personSel];
-      if (row.personChoice === "__new") {
-        const newInput = el("input", { class: "imp-cat", placeholder: "Nombre de la persona" });
-        newInput.value = row.newPersonName || "";
-        newInput.addEventListener("input", () => { row.newPersonName = newInput.value; });
-        children.push(newInput);
+      const kind = row.reimburseKind || "person";
+      const kindBtn = (k, text) => {
+        const b = el("button", { type: "button", class: `imp-dup-btn${kind === k ? " primary" : ""}` }, text);
+        b.addEventListener("click", (e) => { e.preventDefault(); row.reimburseKind = k; renderReviewKeepScroll(); });
+        return b;
+      };
+      const children = [
+        el("div", { class: "field-hint", style: "margin:6px 0 4px;" }, "Este abono es un reembolso de…"),
+        el("div", { class: "imp-dup-btns" }, [kindBtn("expense", "Un gasto"), kindBtn("person", "Una persona")]),
+      ];
+      if (kind === "expense") {
+        const cands = reimburseCandidates(row);
+        const expSel = el("select", { class: "imp-cat" }, [
+          el("option", { value: "" }, cands.length ? "Elige el gasto" : "No hay gastos para elegir"),
+          ...cands.map((c) => el("option", { value: c.value }, c.label)),
+        ]);
+        expSel.value = row.reimbTarget || "";
+        expSel.addEventListener("change", () => { row.reimbTarget = expSel.value; });
+        children.push(el("div", { class: "field-hint", style: "margin:8px 0 2px;" }, "¿De cuál gasto?"), expSel);
+      } else {
+        const personSel = el("select", { class: "imp-cat" }, [
+          el("option", { value: "" }, "Elige la persona"),
+          ...peopleList.map((p) => el("option", { value: String(p.id) }, p.name)),
+          el("option", { value: "__new" }, "+ Nueva persona"),
+        ]);
+        personSel.value = row.personChoice || "";
+        personSel.addEventListener("change", () => {
+          row.personChoice = personSel.value;
+          row.personId = personSel.value && personSel.value !== "__new" ? Number(personSel.value) : null;
+          renderReviewKeepScroll();
+        });
+        children.push(el("div", { class: "field-hint", style: "margin:8px 0 2px;" }, "¿De quién?"), personSel);
+        if (row.personChoice === "__new") {
+          const newInput = el("input", { class: "imp-cat", placeholder: "Nombre de la persona" });
+          newInput.value = row.newPersonName || "";
+          newInput.addEventListener("input", () => { row.newPersonName = newInput.value; });
+          children.push(newInput);
+        }
       }
       reimbursePanel = el("div", {}, children);
     }
@@ -714,15 +757,45 @@ async function renderImportStatement(root, params) {
     await DB.put("collections", saved);
   }
 
+  /** Reembolso (o cargo eliminado) de un gasto: se liga a ese gasto y no cuenta como ingreso */
+  async function saveImportedRefundOfExpense(r, targetId, batch, now) {
+    const target = await DB.get("transactions", targetId);
+    await DB.add("transactions", {
+      type: "income",
+      amountCents: r.m.amountCents,
+      accountId: state.accountId,
+      toAccountId: null,
+      categoryId: null,
+      merchant: `Reembolso · ${target ? target.merchant || "gasto" : "gasto"}`,
+      note: [r.comment && r.comment.trim(), r.m.rawDescription.replace(/\s+/g, " ")].filter(Boolean).join(" · "),
+      date: r.m.date,
+      isRecurring: false,
+      recurringDay: null,
+      attachment: null,
+      source: "reembolso",
+      reimbursement: true,
+      reimbursesTxId: targetId,
+      pendingSplit: false,
+      importKey: r.importKey,
+      importBatch: batch,
+      balanceApplied: false,
+      createdAt: now,
+    });
+  }
+
   async function doImport() {
     const go = reviewBox.querySelector("#imp-go");
     go.disabled = true;
     go.textContent = "Importando…";
     const { info } = state.parsed;
     const chosen = importable();
-    const sinPersona = chosen.some((r) => r.reimburse && r.refund && !r.personId && !(r.personChoice === "__new" && (r.newPersonName || "").trim()));
-    if (sinPersona) {
-      toast("Elige de quién es cada reembolso", "error");
+    const isRefundRow = (r) => r.reimburse && r.refund;
+    const sinPersona = chosen.some((r) => isRefundRow(r) && r.reimburseKind !== "expense" && !r.personId && !(r.personChoice === "__new" && (r.newPersonName || "").trim()));
+    const sinGasto = chosen.some((r) => isRefundRow(r) && r.reimburseKind === "expense" && !r.reimbTarget);
+    const gastoFuera = chosen.some((r) => isRefundRow(r) && r.reimburseKind === "expense" && /^r:/.test(r.reimbTarget || "") && !chosen.some((o) => `r:${o.i}` === r.reimbTarget));
+    const problema = sinPersona ? "Elige de quién es cada reembolso" : sinGasto ? "Elige de qué gasto es cada reembolso" : gastoFuera ? "Un reembolso apunta a un gasto de este estado de cuenta que no marcaste para importar" : null;
+    if (problema) {
+      toast(problema, "error");
       go.disabled = false;
       go.textContent = "Importar";
       return;
@@ -733,9 +806,12 @@ async function renderImportStatement(root, params) {
     let linked = 0;
 
     try {
+      const idByRow = {}; // movimiento del estado de cuenta -> id del gasto guardado (para ligar reembolsos)
+      const refundsOfExpenses = [];
       for (const r of chosen) {
         if (r.reimburse && r.refund) {
-          await saveImportedReimbursement(r, batch, now);
+          if (r.reimburseKind === "expense") refundsOfExpenses.push(r);
+          else await saveImportedReimbursement(r, batch, now);
           continue;
         }
         if (typeof r.dupChoice === "number" && !r.transfer && !r.refund) {
@@ -748,11 +824,12 @@ async function renderImportStatement(root, params) {
             const extra = [r.comment && r.comment.trim(), raw].filter(Boolean).filter((x) => !(existing.note || "").includes(x));
             existing.note = [existing.note, ...extra].filter(Boolean).join(" · ");
             await DB.put("transactions", existing);
+            idByRow[r.i] = existing.id;
             linked++;
             continue;
           }
         }
-        await DB.add("transactions", {
+        idByRow[r.i] = await DB.add("transactions", {
           type: r.transfer ? "transfer" : r.refund ? "income" : "expense",
           amountCents: r.m.amountCents,
           accountId: state.accountId,
@@ -773,6 +850,12 @@ async function renderImportStatement(root, params) {
         });
         const mk = DateUtil.monthKey(r.m.date);
         monthCount[mk] = (monthCount[mk] || 0) + 1;
+      }
+      // Reembolsos de un gasto: ya existen todos los gastos de este estado de cuenta
+      for (const r of refundsOfExpenses) {
+        const [kindKey, rawId] = r.reimbTarget.split(":");
+        const targetId = kindKey === "r" ? idByRow[Number(rawId)] : Number(rawId);
+        if (targetId) await saveImportedRefundOfExpense(r, targetId, batch, now);
       }
 
       // Recordar la categoría elegida para cada comercio (para los próximos estados de cuenta)
