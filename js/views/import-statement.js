@@ -235,8 +235,16 @@ async function renderImportStatement(root, params) {
         let dup = null;
         if (importedKeys.has(importKey)) dup = { label: "Ya importado" };
         else if (m.kind === "charge") {
+          // Mismo monto cerca de la fecha; para domiciliados (cargos que se repiten) se acepta hasta 20 días de diferencia si el nombre se parece
+          const tokens = (x) => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+          const sameName = (a, b) => { const x = tokens(a), y = tokens(b); return x.length && y.length && x[0] === y[0] && (x.length < 2 || y.length < 2 || x[1] === y[1]); };
+          const isDom = (t) => t.isRecurring || t.source === "recurring" || t.source === "domiciliado" || !!t.cycleId;
           const candidates = manualTx
-            .filter((t) => t.amountCents === m.amountCents && Math.abs(DateUtil.daysBetween(t.date, m.date)) <= 3)
+            .filter((t) => {
+              if (t.amountCents !== m.amountCents) return false;
+              const days = Math.abs(DateUtil.daysBetween(t.date, m.date));
+              return days <= 3 || (isDom(t) && days <= 20 && (sameName(t.merchant, m.description) || sameName(t.merchant, m.rawDescription)));
+            })
             .sort((x, y) => Math.abs(DateUtil.daysBetween(x.date, m.date)) - Math.abs(DateUtil.daysBetween(y.date, m.date)));
           if (candidates.length) dup = { label: `Parecido a uno que ya registraste (${DateUtil.formatShort(candidates[0].date)})`, candidates };
         }
@@ -473,6 +481,18 @@ async function renderImportStatement(root, params) {
     if (typeof liftSheetAboveKeyboard === "function") liftSheetAboveKeyboard(backdrop, sheet);
   }
 
+  /** Con quién se repartió antes un gasto del mismo comercio (o el domiciliado parecido) */
+  function suggestSharePeople(row) {
+    const key = StatementImporters.merchantKey(row.m.description);
+    const known = new Set(peopleList.map((p) => p.id));
+    const withSplit = allTx
+      .filter((t) => t.type === "expense" && t.split && t.split.participants && t.split.participants.length)
+      .filter((t) => (row.dup && row.dup.candidates && row.dup.candidates.some((c) => c.id === t.id)) || StatementImporters.merchantKey(t.merchant || "") === key)
+      .sort((a, b) => (a.date < b.date ? 1 : -1));
+    const last = withSplit[0];
+    return last ? last.split.participants.map((p) => p.personId).filter((id) => known.has(id)) : [];
+  }
+
   function renderRow(row) {
     const m = row.m;
     const chk = el("input", { type: "checkbox" });
@@ -565,8 +585,50 @@ async function renderImportStatement(root, params) {
     shareBtn.addEventListener("click", (e) => {
       e.preventDefault();
       row.shared = !row.shared;
+      if (row.shared && !row.shareIds) row.shareIds = suggestSharePeople(row);
       renderReviewKeepScroll();
     });
+
+    // Con quién se comparte: personas (partes iguales contigo)
+    let sharePanel = null;
+    if (row.shared && !row.transfer && !row.refund && typeof row.dupChoice !== "number") {
+      const ids = row.shareIds || (row.shareIds = []);
+      const chips = peopleList.map((p) => {
+        const on = ids.includes(p.id);
+        const b = el("button", { type: "button", class: `imp-pick-chip${on ? " on" : ""}` }, p.name);
+        b.addEventListener("click", (e) => {
+          e.preventDefault();
+          row.shareIds = on ? ids.filter((x) => x !== p.id) : [...ids, p.id];
+          renderReviewKeepScroll();
+        });
+        return b;
+      });
+      const newInput = el("input", { class: "imp-cat", placeholder: "Agregar persona nueva", style: "flex:1;min-width:0;" });
+      const addBtn = el("button", { type: "button", class: "imp-dup-btn", style: "flex:none;padding:0 14px;" }, "Agregar");
+      addBtn.addEventListener("click", async (e) => {
+        e.preventDefault();
+        const name = newInput.value.trim();
+        if (!name) return;
+        const existing = peopleList.find((p) => p.name.toLowerCase() === name.toLowerCase());
+        let person = existing;
+        if (!person) {
+          const id = await DB.add("people", { name, createdAt: new Date().toISOString() });
+          person = { id, name };
+          peopleList.push(person);
+          peopleList.sort((a, b) => a.name.localeCompare(b.name));
+        }
+        if (!(row.shareIds || []).includes(person.id)) row.shareIds = [...(row.shareIds || []), person.id];
+        renderReviewKeepScroll();
+      });
+      const n = (row.shareIds || []).length;
+      const parts = n ? splitEvenly(row.m.amountCents, n + 1) : null;
+      sharePanel = el("div", { class: "imp-share-panel" }, [
+        el("div", { class: "field-hint", style: "margin:4px 0;" }, "Compartido con (en partes iguales contigo)"),
+        el("div", { class: "imp-pick-chips" }, chips.length ? chips : [el("span", { class: "field-hint" }, "Aún no tienes personas; agrega una abajo.")]),
+        el("div", { style: "display:flex;gap:8px;margin-top:8px;" }, [newInput, addBtn]),
+        el("div", { class: "field-hint", style: "margin-top:6px;" }, n ? `Tú ${Money.format(parts[0])} · cada uno ${Money.format(parts[1])}` : "Si no eliges a nadie, se queda como pendiente por repartir."),
+      ]);
+    }
 
     // Transferencia entre tus cuentas (SPEI a otro banco, etc.): no es gasto ni ingreso
     const otherAccounts = activeAccounts.filter((a) => a.id !== state.accountId);
@@ -744,6 +806,7 @@ async function renderImportStatement(root, params) {
         el("div", { class: "imp-sub" }, [el("span", {}, DateUtil.formatShort(m.date)), ...tags]),
         ...(row.showDetail ? [detail] : []),
         ...(dupPanel ? [dupPanel] : []),
+        ...(sharePanel ? [sharePanel] : []),
         ...(destSelect ? [el("div", { class: "field-hint", style: "margin:6px 0 2px;" }, row.cardPayment ? "Tarjeta a la que se pagó" : "Cuenta a la que se fue")] : []),
         ...(destSelect ? [destSelect] : []),
         ...(row.transfer || row.reimburse || linkedId ? [] : [select]),
@@ -866,6 +929,13 @@ async function renderImportStatement(root, params) {
       go.textContent = "Importar";
       return;
     }
+    // Movimientos parecidos a un gasto que ya tienes y sin decidir: avisar antes de crear duplicados
+    const sinDecidir = chosen.filter((r) => r.dup && r.dup.candidates && !r.transfer && !r.refund && r.dupChoice == null);
+    if (sinDecidir.length && !confirm(`${sinDecidir.length} movimiento${sinDecidir.length === 1 ? "" : "s"} se parece${sinDecidir.length === 1 ? "" : "n"} a gastos que ya tienes y no decidiste si son el mismo. Si continúas se importarán como gastos nuevos (puede quedar duplicado). ¿Continuar?`)) {
+      go.disabled = false;
+      go.textContent = "Importar";
+      return;
+    }
     const batch = `${info.bank}-${info.last4}-${info.cutDate || "s/f"}`;
     const now = new Date().toISOString();
     const monthCount = {};
@@ -895,6 +965,11 @@ async function renderImportStatement(root, params) {
             continue;
           }
         }
+        const shareIds = r.shared && !r.transfer && !r.refund ? r.shareIds || [] : [];
+        if (shareIds.length) {
+          const parts = splitEvenly(r.m.amountCents, shareIds.length + 1);
+          r.sharedSplit = { myShareCents: parts[0], participants: shareIds.map((personId, i) => ({ personId, shareCents: parts[i + 1], paid: false })) };
+        }
         idByRow[r.i] = await DB.add("transactions", {
           type: r.transfer ? "transfer" : r.refund ? "income" : "expense",
           amountCents: r.m.amountCents,
@@ -908,7 +983,8 @@ async function renderImportStatement(root, params) {
           recurringDay: null,
           attachment: null,
           source: "import",
-          pendingSplit: !!r.shared,
+          split: r.sharedSplit || null,
+          pendingSplit: !!r.shared && !r.sharedSplit,
           importKey: r.importKey,
           importBatch: batch,
           balanceApplied: false, // historial: el saldo de la cuenta ya lo incluye

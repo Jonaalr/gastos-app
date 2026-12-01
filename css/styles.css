@@ -1588,3 +1588,5 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
   .bottom-nav { left: calc(50% - 280px); right: calc(50% - 280px); }
   .fab { right: calc(50% - 280px + 8px); }
 }
+
+.imp-share-panel { margin: 6px 0 2px; padding: 10px 12px; border-radius: 12px; background: var(--fill); }
