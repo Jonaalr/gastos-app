@@ -676,6 +676,22 @@ async function renderImportStatement(root, params) {
     return (hits.find((a) => a.type !== "credit") || hits[0] || {}).id || null;
   }
 
+  /** Reparto de un gasto compartido: [tu parte, parte de cada persona…]. Partes iguales o montos que tú pones */
+  function shareParts(row) {
+    const ids = row.shareIds || [];
+    const total = row.m.amountCents;
+    if (!ids.length) return null;
+    if (row.shareMode === "custom") {
+      const eq = splitEvenly(total, ids.length + 1);
+      const amounts = ids.map((id, i) => {
+        const v = (row.shareAmounts || {})[id];
+        return Number.isInteger(v) && v >= 0 ? v : eq[i + 1];
+      });
+      return [total - amounts.reduce((a, b) => a + b, 0), ...amounts];
+    }
+    return splitEvenly(total, ids.length + 1);
+  }
+
   /** Hoja para elegir el tipo del movimiento (ingreso, reembolso, pago de préstamo, entre mis cuentas…) */
   function openTypeSheet(title, options, current, onPick) {
     const backdrop = el("div", { class: "sheet-backdrop" });
@@ -897,12 +913,37 @@ async function renderImportStatement(root, params) {
         renderReviewKeepScroll();
       });
       const n = (row.shareIds || []).length;
-      const parts = n ? splitEvenly(row.m.amountCents, n + 1) : null;
+      const parts = n ? shareParts(row) : null;
+      const custom = row.shareMode === "custom";
+      const modeBtn = (mode, text) => {
+        const b = el("button", { type: "button", class: `imp-dup-btn${(custom ? "custom" : "equal") === mode ? " primary" : ""}` }, text);
+        b.addEventListener("click", (e) => {
+          e.preventDefault();
+          row.shareMode = mode;
+          if (mode === "custom" && !row.shareAmounts) { const eq = splitEvenly(row.m.amountCents, (row.shareIds || []).length + 1); row.shareAmounts = {}; (row.shareIds || []).forEach((id, i) => { row.shareAmounts[id] = eq[i + 1]; }); }
+          renderReviewKeepScroll();
+        });
+        return b;
+      };
+      const amountRows = custom && n ? (row.shareIds || []).map((pid, idx) => {
+        const person = peopleList.find((x) => x.id === pid);
+        if (!person) return null;
+        const inp = el("input", { class: "imp-cat imp-share-amt", type: "number", inputmode: "decimal", step: "0.01", min: "0", value: (parts[idx + 1] / 100).toFixed(2), "aria-label": `Cuánto le toca a ${person.name}` });
+        inp.addEventListener("change", () => {
+          const cents = Math.max(0, Math.round(parseFloat(inp.value || "0") * 100));
+          row.shareAmounts = { ...(row.shareAmounts || {}), [pid]: cents };
+          renderReviewKeepScroll();
+        });
+        return el("div", { class: "imp-share-amt-row" }, [el("span", { style: "flex:1;min-width:0;font-weight:600;" }, person.name), inp]);
+      }).filter(Boolean) : [];
+      const over = parts && parts[0] < 0;
       sharePanel = el("div", { class: "imp-share-panel" }, [
-        el("div", { class: "field-hint", style: "margin:4px 0;" }, "Compartido con (en partes iguales contigo)"),
+        el("div", { class: "field-hint", style: "margin:4px 0;" }, "Compartido con"),
         el("div", { class: "imp-pick-chips" }, chips.length ? chips : [el("span", { class: "field-hint" }, "Aún no tienes personas; agrega una abajo.")]),
         el("div", { style: "display:flex;gap:8px;margin-top:8px;" }, [newInput, addBtn]),
-        el("div", { class: "field-hint", style: "margin-top:6px;" }, n ? `Tú ${Money.format(parts[0])} · cada uno ${Money.format(parts[1])}` : "Si no eliges a nadie, se queda como pendiente por repartir."),
+        ...(n ? [el("div", { class: "imp-dup-btns", style: "margin-top:8px;" }, [modeBtn("equal", "Partes iguales"), modeBtn("custom", "Montos distintos")])] : []),
+        ...(amountRows.length ? [el("div", { class: "field-hint", style: "margin:8px 0 2px;" }, "Cuánto le toca a cada uno"), ...amountRows] : []),
+        el("div", { class: `field-hint${over ? " imp-share-over" : ""}`, style: "margin-top:6px;" }, n ? (over ? `Los montos suman más que el gasto (${Money.format(row.m.amountCents)}). Baja alguno.` : custom ? `Tú ${Money.format(parts[0])} · ${(row.shareIds || []).map((pid, i) => `${(peopleList.find((x) => x.id === pid) || {}).name || "—"} ${Money.format(parts[i + 1])}`).join(" · ")}` : `Tú ${Money.format(parts[0])} · cada uno ${Money.format(parts[1])}`) : "Si no eliges a nadie, se queda como pendiente por repartir."),
         ...(n ? [el("div", { class: "imp-share-pay" }, [
           el("div", { class: "field-hint", style: "margin:10px 0 4px;" }, "¿Ya te pagó alguien su parte?"),
           ...ids.map((pid, idx) => {
@@ -1402,7 +1443,8 @@ async function renderImportStatement(root, params) {
     const sinPersona = chosen.some((r) => isRefundRow(r) && r.reimburseKind !== "expense" && !r.personId && !(r.personChoice === "__new" && (r.newPersonName || "").trim()));
     const sinGasto = chosen.some((r) => isRefundRow(r) && r.reimburseKind === "expense" && !r.reimbTarget);
     const gastoFuera = chosen.some((r) => isRefundRow(r) && r.reimburseKind === "expense" && /^r:/.test(r.reimbTarget || "") && !chosen.some((o) => `r:${o.i}` === r.reimbTarget));
-    const problema = sinPersona ? "Elige de quién es cada reembolso" : sinGasto ? "Elige de qué gasto es cada reembolso" : gastoFuera ? "Un reembolso apunta a un gasto de este estado de cuenta que no marcaste para importar" : null;
+    const repartoMal = chosen.some((r) => r.shared && !r.transfer && !r.refund && r.shareIds && r.shareIds.length && (shareParts(r) || [0])[0] < 0);
+    const problema = repartoMal ? "En un gasto compartido los montos suman más que el total" : sinPersona ? "Elige de quién es cada reembolso" : sinGasto ? "Elige de qué gasto es cada reembolso" : gastoFuera ? "Un reembolso apunta a un gasto de este estado de cuenta que no marcaste para importar" : null;
     if (problema) {
       toast(problema, "error");
       go.disabled = false;
@@ -1484,7 +1526,7 @@ async function renderImportStatement(root, params) {
         }
         const shareIds = r.shared && !r.transfer && !r.refund ? r.shareIds || [] : [];
         if (shareIds.length) {
-          const parts = splitEvenly(r.m.amountCents, shareIds.length + 1);
+          const parts = shareParts(r);
           r.sharedSplit = { myShareCents: parts[0], participants: shareIds.map((personId, i) => ({ personId, shareCents: parts[i + 1], paid: false })) };
         }
         // Quienes ya pagaron su parte: se registra su pago (historial: no mueve saldos)

@@ -1612,3 +1612,8 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
 .imp-type-pill.set { background: #1f8a35; color: #ffffff; }
 :root[data-theme="dark"] .imp-type-pill:not(.set) { color: #7fe08d; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .imp-type-pill:not(.set) { color: #7fe08d; } }
+
+/* Importar: montos distintos en un gasto compartido */
+.imp-share-amt-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.imp-share-amt { flex: none; width: 130px; min-height: 44px; text-align: right; }
+.imp-share-over { color: #d64545; font-weight: 600; }
