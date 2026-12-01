@@ -81,8 +81,10 @@ async function renderSettings(root) {
   root.querySelector("#btn-wipe").addEventListener("click", wipeAllData);
 
   root.querySelector("#btn-export").addEventListener("click", exportBackup);
-  root.querySelector("#btn-import").addEventListener("click", () => root.querySelector("#file-import").click());
-  root.querySelector("#file-import").addEventListener("change", importBackup);
+  // Se usa el input directamente (no se vuelve a buscar en el DOM): la vista puede estar en un contenedor temporal al montarse
+  const fileInput = root.querySelector("#file-import");
+  root.querySelector("#btn-import").addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", importBackup);
 
   root.appendChild(
     el("div", { class: "text-center text-dim", style: "font-size:11px;margin-top:20px;" }, "Mis Gastos · datos 100% locales · sin cuentas, sin anuncios")
