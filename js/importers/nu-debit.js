@@ -74,6 +74,12 @@
     return d.includes(first) && d.includes(paternal);
   }
 
+  /** El detalle SPEI dice "Del cliente X" / "Al cliente X": si X eres tú, es un movimiento entre tus propias cuentas */
+  function isOwnCounterparty(raw, holder) {
+    const m = /(?:Del|Al) cliente\s+(.+?)\s*\(Dato/i.exec(String(raw || ""));
+    return !!m && isOwnName(m[1], holder);
+  }
+
   function parse(lines) {
     const warnings = [];
     const text = lines.join("\n");
@@ -185,7 +191,7 @@
 
       let kind;
       if (TRANSFER_CARD.test(concept)) kind = "transfer";
-      else if (CAJITA.test(concept) || isOwnName(concept, holder)) kind = "payment";
+      else if (CAJITA.test(concept) || isOwnName(concept, holder) || isOwnCounterparty(rawDescription, holder)) kind = "payment";
       else kind = r.sign === 1 ? "refund" : "charge";
 
       movements.push({
@@ -203,8 +209,20 @@
     const netCents = rows.reduce((s, r) => s + (r.amountCents === null ? 0 : r.sign * r.amountCents), 0);
     const sum = (kinds) => movements.filter((m) => kinds.includes(m.kind)).reduce((s, m) => s + m.amountCents, 0);
     const count = (kinds) => movements.filter((m) => kinds.includes(m.kind)).length;
+    // Los intereses ("Dinero generado este mes") se acumulan en las cajitas y no son un renglón de la cuenta, pero sí suben el saldo total
+    const earnedM = /Dinero generado este mes\s+\$([\d,]+\.\d{2})/i.exec(text);
+    const earnedCents = earnedM ? toCents(earnedM[1]) : 0;
+    // Cuadre 1 (clásico): saldo inicial + movimientos (+ intereses) = saldo final.
+    // Cuadre 2: el saldo del resumen incluye las cajitas, así que se compara contra "Depósitos" y "Gastos" del resumen
+    // (los movimientos de cajitas son internos y no cuentan en esos totales).
+    const depM = /Dep[oó]sitos\s+\+\$([\d,]+\.\d{2})/i.exec(text);
+    const gasM = /Gastos\s+-\$([\d,]+\.\d{2})/i.exec(text);
+    const outside = rows.filter((r) => r.amountCents !== null && !CAJITA.test([r.head, ...r.titleBefore, ...r.extra.slice(0, 2)].join(" ")));
+    const depSum = outside.filter((r) => r.sign === 1).reduce((a, r) => a + r.amountCents, 0);
+    const gasSum = outside.filter((r) => r.sign === -1).reduce((a, r) => a + r.amountCents, 0);
+    const summaryOk = !!depM && !!gasM && depSum === toCents(depM[1]) && gasSum === toCents(gasM[1]);
     const balanceOk = info.startBalanceCents !== null && info.endBalanceCents !== null
-      && netCents === info.endBalanceCents - info.startBalanceCents;
+      && (netCents === info.endBalanceCents - info.startBalanceCents || netCents + earnedCents === info.endBalanceCents - info.startBalanceCents || summaryOk);
     if (!balanceOk && info.startBalanceCents !== null && info.endBalanceCents !== null) {
       warnings.push("El saldo inicial, los movimientos y el saldo final no cuadran.");
     }
