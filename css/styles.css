@@ -1527,3 +1527,4 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
 .imp-row.off .imp-main .imp-dup { opacity: 1; }
 .imp-row.off .imp-main:has(.imp-dup) { opacity: 1; }
 .imp-row.off .imp-main:has(.imp-dup) > :not(.imp-dup):not(.imp-sub) { opacity: 0.45; }
+.imp-dup-item { padding-top: 6px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 3px; }
