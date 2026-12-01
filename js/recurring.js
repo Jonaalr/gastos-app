@@ -2,7 +2,8 @@
  * recurring.js — Domiciliados que se confirman cada mes.
  *
  * Un domiciliado es un gasto marcado como recurrente. Cada mes, cuando llega su día,
- * la app PREGUNTA si se cobró (no registra sola). Opciones:
+ * la app lo REGISTRA SOLA (autoRegisterRecurring) al monto de la última vez. La hoja de confirmación sigue
+ * disponible para corregir el monto, marcar "No se cobró" o cancelar. Opciones:
  *   - Sí, se cobró      -> crea el gasto (con el monto que confirmes) y SÍ afecta el saldo,
  *                          igual que cualquier gasto real.
  *   - No se cobró      -> no registra nada, solo marca ese mes como omitido.
@@ -69,6 +70,50 @@ function dueRecurringThisMonth(series, status, todayISO, allTx = null) {
     })
     .map((s) => ({ ...s, dueISO: recurringDueISO(s.last.recurringDay, mk) }))
     .sort((a, b) => a.dueISO.localeCompare(b.dueISO));
+}
+
+/**
+ * Registra solos los domiciliados NO compartidos cuyo día de cobro ya llegó este mes (al monto de la
+ * última vez). Los compartidos los registran sus ciclos (receivables.js). Si el monto real cambia,
+ * se corrige al importar el estado de cuenta ("Es el mismo") o editando el gasto.
+ * Respeta "No se cobró este mes" y "Ya no se cobra". Devuelve cuántos registró.
+ */
+let _autoRecurringBusy = false;
+async function autoRegisterRecurring() {
+  if (_autoRecurringBusy) return 0;
+  _autoRecurringBusy = true;
+  try {
+    const [allTx, accounts, status] = await Promise.all([DB.getAll("transactions"), DB.getAll("accounts"), loadRecurringStatus()]);
+    const accIds = new Set(accounts.filter((a) => !a.archived).map((a) => a.id));
+    const due = dueRecurringThisMonth(buildRecurringSeries(allTx), status, DateUtil.todayISO(), allTx).filter((s) => accIds.has(s.last.accountId));
+    let n = 0;
+    for (const s of due) {
+      await saveTransactionWithBalances({
+        type: "expense",
+        amountCents: s.last.amountCents,
+        accountId: s.last.accountId,
+        toAccountId: null,
+        categoryId: s.last.categoryId || null,
+        merchant: s.last.merchant || "",
+        note: "Domiciliado automático",
+        date: s.dueISO,
+        isRecurring: true,
+        recurringDay: s.last.recurringDay,
+        attachment: null,
+        split: null,
+        source: "domiciliado",
+        createdAt: new Date().toISOString(),
+      }, null);
+      for (const old of s.txs) {
+        const fresh = await DB.get("transactions", old.id);
+        if (fresh && fresh.isRecurring) await DB.put("transactions", { ...fresh, isRecurring: false });
+      }
+      n++;
+    }
+    return n;
+  } finally {
+    _autoRecurringBusy = false;
+  }
 }
 
 /** Series que ya tienen un gasto en el mes dado (mismo comercio, categoría y cuenta) */
@@ -286,4 +331,5 @@ async function openRecurringConfirm(s) {
 }
 
 window.normalizeRecurringSeries = normalizeRecurringSeries;
+window.autoRegisterRecurring = autoRegisterRecurring;
 window.pendingRecurringCents = pendingRecurringCents;

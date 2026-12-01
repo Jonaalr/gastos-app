@@ -251,6 +251,19 @@ async function main() {
     if (fix.removed.length) setTimeout(() => toast(`Se quitó ${fix.removed.length === 1 ? "un cargo repetido" : `${fix.removed.length} cargos repetidos`} de domiciliados compartidos`, "info"), 1200);
   } catch (err) { console.error(err); }
 
+  // Domiciliados no compartidos: se registran solos cuando llega su día (también al volver a abrir la app)
+  const runAutoRecurring = async () => {
+    try {
+      const n = await autoRegisterRecurring();
+      if (n) {
+        toast(`Se registr${n === 1 ? "ó 1 domiciliado" : `aron ${n} domiciliados`} automáticamente`, "info");
+        if (Router.current) Router.render();
+      }
+    } catch (err) { console.error(err); }
+  };
+  await runAutoRecurring();
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") runAutoRecurring(); });
+
   if ("serviceWorker" in navigator) {
     // Si sale una versión nueva, recarga una sola vez para mostrarla sin que tengas que abrir la app dos veces
     const hadController = !!navigator.serviceWorker.controller;

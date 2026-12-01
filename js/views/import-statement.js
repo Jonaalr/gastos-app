@@ -241,9 +241,11 @@ async function renderImportStatement(root, params) {
           const isDom = (t) => t.isRecurring || t.source === "recurring" || t.source === "domiciliado" || !!t.cycleId;
           const candidates = manualTx
             .filter((t) => {
-              if (t.amountCents !== m.amountCents) return false;
               const days = Math.abs(DateUtil.daysBetween(t.date, m.date));
-              return days <= 3 || (isDom(t) && days <= 20 && (sameName(t.merchant, m.description) || sameName(t.merchant, m.rawDescription)));
+              const named = sameName(t.merchant, m.description) || sameName(t.merchant, m.rawDescription);
+              // Domiciliado: el monto puede haber cambiado un poco (hasta 25%) respecto a lo que registraste
+              if (isDom(t) && named && days <= 20 && Math.abs(t.amountCents - m.amountCents) <= t.amountCents * 0.25) return true;
+              return t.amountCents === m.amountCents && days <= 3;
             })
             .sort((x, y) => Math.abs(DateUtil.daysBetween(x.date, m.date)) - Math.abs(DateUtil.daysBetween(y.date, m.date)));
           if (candidates.length) dup = { label: `Parecido a uno que ya registraste (${DateUtil.formatShort(candidates[0].date)})`, candidates };
@@ -714,7 +716,7 @@ async function renderImportStatement(root, params) {
               btns.push(other);
             }
             kids.push(el("div", { class: "imp-dup-card" }, [
-              el("div", {}, [el("div", { class: "imp-dup-main" }, sim.merchant || "Sin nombre"), el("div", { class: "field-hint" }, meta), ...(sim.note ? [el("div", { class: "field-hint" }, `“${sim.note}”`)] : [])]),
+              el("div", {}, [el("div", { class: "imp-dup-main" }, sim.merchant || "Sin nombre"), el("div", { class: "field-hint" }, meta), ...(sim.note ? [el("div", { class: "field-hint" }, `“${sim.note}”`)] : []), ...(sim.amountCents !== row.m.amountCents ? [el("div", { class: "field-hint", style: "font-weight:700;" }, `El monto cambió: al unir se actualiza de ${Money.format(sim.amountCents)} a ${Money.format(row.m.amountCents)}`)] : [])]),
               el("div", { class: "imp-dup-btns" }, btns),
             ]));
           }
@@ -959,7 +961,20 @@ async function renderImportStatement(root, params) {
             const raw = r.m.rawDescription.replace(/\s+/g, " ");
             const extra = [r.comment && r.comment.trim(), raw].filter(Boolean).filter((x) => !(existing.note || "").includes(x));
             existing.note = [existing.note, ...extra].filter(Boolean).join(" · ");
-            await DB.put("transactions", existing);
+            if (existing.amountCents !== r.m.amountCents) {
+              // El monto real del estado de cuenta manda: se corrige el gasto, su reparto y el saldo
+              const old = { ...existing };
+              const ratio = r.m.amountCents / existing.amountCents;
+              if (existing.split) {
+                const others = existing.split.participants.map((p) => ({ ...p, shareCents: Math.round(p.shareCents * ratio) }));
+                existing.split = { ...existing.split, participants: others, myShareCents: r.m.amountCents - others.reduce((x, p) => x + p.shareCents, 0) };
+              }
+              existing.amountCents = r.m.amountCents;
+              if (existing.balanceApplied === false) await DB.put("transactions", existing);
+              else await saveTransactionWithBalances(existing, old);
+            } else {
+              await DB.put("transactions", existing);
+            }
             idByRow[r.i] = existing.id;
             linked++;
             continue;
