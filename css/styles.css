@@ -1518,3 +1518,12 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
 @media (max-height: 740px) { .qa-split { margin-top: 6px; } }
 .split-row .split-paid .split-paid-chk { width: 20px; height: 20px; flex: 0 0 20px; min-height: 0; display: block; }
 .split-paid span { line-height: 20px; }
+
+/* Importar: gasto parecido que ya registraste */
+.imp-dup { margin: 8px 0 4px; padding: 10px 12px; border-radius: 12px; background: var(--fill); border: 1px solid rgba(245, 158, 11, 0.45); display: flex; flex-direction: column; gap: 3px; }
+.imp-dup-t { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-dim); }
+.imp-dup-main { font-size: 14px; font-weight: 600; word-break: break-word; }
+.imp-dup-btns { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 2px; }
+.imp-row.off .imp-main .imp-dup { opacity: 1; }
+.imp-row.off .imp-main:has(.imp-dup) { opacity: 1; }
+.imp-row.off .imp-main:has(.imp-dup) > :not(.imp-dup):not(.imp-sub) { opacity: 0.45; }

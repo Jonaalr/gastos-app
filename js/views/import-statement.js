@@ -221,6 +221,7 @@ async function renderImportStatement(root, params) {
     const importedKeys = new Set(allTx.filter((t) => t.importKey).map((t) => t.importKey));
     const manualTx = allTx.filter((t) => t.accountId === state.accountId && t.type === "expense" && !t.importKey);
     const seen = {};
+    const claimed = new Set(); // registros tuyos ya ofrecidos a otro renglón (dos cargos iguales no apuntan al mismo)
 
     // Compras a meses que el estado de cuenta muestra ("10 DE 12"): se sugieren y tú confirmas
     state.installments = StatementImporters.installmentsFromMovements(movements).map((p) => ({ ...p, checked: true }));
@@ -235,8 +236,13 @@ async function renderImportStatement(root, params) {
         let dup = null;
         if (importedKeys.has(importKey)) dup = { label: "Ya importado" };
         else if (m.kind === "charge") {
-          const similar = manualTx.find((t) => t.amountCents === m.amountCents && Math.abs(DateUtil.daysBetween(t.date, m.date)) <= 3);
-          if (similar) dup = { label: `Parecido a uno que ya registraste (${DateUtil.formatShort(similar.date)})` };
+          const similar = manualTx
+            .filter((t) => t.amountCents === m.amountCents && !claimed.has(t.id) && Math.abs(DateUtil.daysBetween(t.date, m.date)) <= 3)
+            .sort((a, b) => Math.abs(DateUtil.daysBetween(a.date, m.date)) - Math.abs(DateUtil.daysBetween(b.date, m.date)))[0];
+          if (similar) {
+            claimed.add(similar.id);
+            dup = { label: `Parecido a uno que ya registraste (${DateUtil.formatShort(similar.date)})`, similar };
+          }
         }
 
         // Pago a la tarjeta de crédito: transferencia con su tarjeta destino.
@@ -260,6 +266,7 @@ async function renderImportStatement(root, params) {
           categoryId: refund || transfer ? null : StatementImporters.suggestCategoryId(m.description, expenseCategories, memory),
           manual: false,
           shared: false,
+          dupChoice: null, // "same" = es el gasto que ya registré (se vincula) · "other" = es otro gasto
           reimburse: false, // abono de una persona: reembolso (no ingreso)
           personChoice: "", // "" | id de persona | "__new"
           personId: null,
@@ -523,13 +530,45 @@ async function renderImportStatement(root, params) {
       renderReviewKeepScroll();
     });
 
+    // Posible duplicado: muestra el gasto que ya tienes y deja decidir si es el mismo o es otro
+    let dupPanel = null;
+    if (row.dup && row.dup.similar && !row.transfer && !row.refund) {
+      const sim = row.dup.similar;
+      const simCat = sim.categoryId ? expenseCategories.find((c) => c.id === sim.categoryId) : null;
+      const catName = simCat ? categoryLabel(simCat) : "";
+      const people = sim.split && sim.split.participants ? sim.split.participants.length : 0;
+      const lines = [
+        `${sim.merchant || "Sin nombre"} · ${DateUtil.formatShort(sim.date)} · ${Money.format(sim.amountCents)}`,
+        [catName || "Sin categoría", people ? `Compartido con ${people}` : "", sim.source === "recurring" || sim.isRecurring ? "Domiciliado" : ""].filter(Boolean).join(" · "),
+        sim.note ? `“${sim.note}”` : "",
+      ].filter(Boolean);
+      const mk = (choice, text) => {
+        const b = el("button", { type: "button", class: `imp-share${row.dupChoice === choice ? " on" : ""}` }, row.dupChoice === choice ? `✓ ${text}` : text);
+        b.addEventListener("click", (e) => {
+          e.preventDefault();
+          row.dupChoice = row.dupChoice === choice ? null : choice;
+          if (row.dupChoice === "same") row.selected = true;
+          renderReviewKeepScroll();
+        });
+        return b;
+      };
+      dupPanel = el("div", { class: "imp-dup" }, [
+        el("div", { class: "imp-dup-t" }, "Ya tienes registrado"),
+        ...lines.map((l, i) => el("div", { class: i === 0 ? "imp-dup-main" : "field-hint" }, l)),
+        el("div", { class: "imp-dup-btns" }, [mk("same", "Es el mismo"), mk("other", "Es otro gasto")]),
+        el("div", { class: "field-hint" }, row.dupChoice === "same"
+          ? "No se crea otro gasto: este movimiento se une al que ya tienes (conserva tu categoría, comentario y reparto)."
+          : row.dupChoice === "other" ? "Se importará como un gasto nuevo." : "Elige una opción; si no marcas el movimiento, no se importa."),
+      ]);
+    }
+
     const tags = row.cardPayment ? [] : [transferBtn, ...(row.transfer || !row.refund ? [] : [reimburseBtn]), ...(row.transfer ? [] : [shareBtn])];
     if (m.holder === "digital") tags.push(el("span", { class: "imp-tag" }, "Tarjeta digital"));
     if (row.refund && !row.reimburse) tags.push(el("span", { class: "imp-tag ok" }, "Ingreso"));
     if (row.refund && row.reimburse) tags.push(el("span", { class: "imp-tag ok" }, "Reembolso · no es ingreso"));
     if (row.cardPayment) tags.push(el("span", { class: "imp-tag" }, "Pago de tarjeta · no es gasto"));
     else if (row.transfer) tags.push(el("span", { class: "imp-tag" }, "Entre mis cuentas · no es gasto"));
-    if (row.dup) tags.push(el("span", { class: "imp-tag warn" }, row.dup.label));
+    if (row.dup) tags.push(el("span", { class: `imp-tag ${row.dupChoice === "same" ? "ok" : "warn"}` }, row.dupChoice === "same" ? "Se une a tu registro" : row.dup.label));
 
     // Tarjeta destino del pago (solo transferencias)
     const destList = row.cardPayment ? creditAccounts : otherAccounts;
@@ -574,9 +613,10 @@ async function renderImportStatement(root, params) {
         el("div", { class: "imp-top" }, [nameWrap, el("span", { class: `imp-amount ${amountClass}` }, `${amountSign}${Money.format(m.amountCents)}`), detailBtn]),
         el("div", { class: "imp-sub" }, [el("span", {}, DateUtil.formatShort(m.date)), ...tags]),
         ...(row.showDetail ? [detail] : []),
+        ...(dupPanel ? [dupPanel] : []),
         ...(destSelect ? [el("div", { class: "field-hint", style: "margin:6px 0 2px;" }, row.cardPayment ? "Tarjeta a la que se pagó" : "Cuenta a la que se fue")] : []),
         ...(destSelect ? [destSelect] : []),
-        ...(row.transfer || row.reimburse ? [] : [select]),
+        ...(row.transfer || row.reimburse || (dupPanel && row.dupChoice === "same") ? [] : [select]),
         ...(reimbursePanel ? [reimbursePanel] : []),
         comment,
       ]),
@@ -669,12 +709,27 @@ async function renderImportStatement(root, params) {
     const batch = `${info.bank}-${info.last4}-${info.cutDate || "s/f"}`;
     const now = new Date().toISOString();
     const monthCount = {};
+    let linked = 0;
 
     try {
       for (const r of chosen) {
         if (r.reimburse && r.refund) {
           await saveImportedReimbursement(r, batch, now);
           continue;
+        }
+        if (r.dupChoice === "same" && r.dup && r.dup.similar && !r.transfer && !r.refund) {
+          // Es el gasto que ya registraste: se le pone la marca del estado de cuenta, sin crear otro ni mover saldos
+          const existing = await DB.get("transactions", r.dup.similar.id);
+          if (existing && !existing.importKey) {
+            existing.importKey = r.importKey;
+            existing.importBatch = batch;
+            const raw = r.m.rawDescription.replace(/\s+/g, " ");
+            const extra = [r.comment && r.comment.trim(), raw].filter(Boolean).filter((x) => !(existing.note || "").includes(x));
+            existing.note = [existing.note, ...extra].filter(Boolean).join(" · ");
+            await DB.put("transactions", existing);
+            linked++;
+            continue;
+          }
         }
         await DB.add("transactions", {
           type: r.transfer ? "transfer" : r.refund ? "income" : "expense",
@@ -702,7 +757,7 @@ async function renderImportStatement(root, params) {
       // Recordar la categoría elegida para cada comercio (para los próximos estados de cuenta)
       const mem = { ...(await DB.getMeta("merchantCategories", {})) };
       for (const r of chosen) {
-        if (r.categoryId && !r.refund && !r.transfer) mem[StatementImporters.merchantKey(r.m.description)] = r.categoryId;
+        if (r.categoryId && !r.refund && !r.transfer && r.dupChoice !== "same") mem[StatementImporters.merchantKey(r.m.description)] = r.categoryId;
       }
       await DB.setMeta("merchantCategories", mem);
       // Recordar a qué cuenta fue cada transferencia entre tus cuentas
@@ -760,7 +815,7 @@ async function renderImportStatement(root, params) {
 
       const topMonth = Object.entries(monthCount).sort((a, b) => b[1] - a[1])[0];
       const skipped = state.rows.filter((r) => r.selected && r.transfer && !r.toAccountId).length;
-      toast(`${chosen.length} movimientos importados${skipped ? ` · ${skipped} pago(s) sin tarjeta, no importados` : ""}`, "success");
+      toast(`${chosen.length - linked} movimientos importados${linked ? ` · ${linked} unidos a gastos que ya tenías` : ""}${skipped ? ` · ${skipped} pago(s) sin tarjeta, no importados` : ""}`, "success");
       Router.guard = null;
       Router.navigate(`/transactions?month=${topMonth ? topMonth[0] : DateUtil.monthKey()}`);
     } catch (err) {
