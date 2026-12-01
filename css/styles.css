@@ -1590,3 +1590,10 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
 }
 
 .imp-share-panel { margin: 6px 0 2px; padding: 10px 12px; border-radius: 12px; background: var(--fill); }
+
+/* Importar: "ya pagó" por persona en el reparto */
+.imp-share-paid { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; margin-top: 6px; border-radius: 12px; background: var(--fill); font-size: 14px; font-weight: 600; cursor: pointer; }
+.imp-share-paid.on { background: rgba(92, 203, 108, 0.16); color: #1f8a35; }
+.imp-share-paid input { width: 20px; height: 20px; flex: none; }
+:root[data-theme="dark"] .imp-share-paid.on { color: #7fe08d; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .imp-share-paid.on { color: #7fe08d; } }

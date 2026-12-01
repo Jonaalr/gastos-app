@@ -652,6 +652,32 @@ async function renderImportStatement(root, params) {
         el("div", { class: "imp-pick-chips" }, chips.length ? chips : [el("span", { class: "field-hint" }, "Aún no tienes personas; agrega una abajo.")]),
         el("div", { style: "display:flex;gap:8px;margin-top:8px;" }, [newInput, addBtn]),
         el("div", { class: "field-hint", style: "margin-top:6px;" }, n ? `Tú ${Money.format(parts[0])} · cada uno ${Money.format(parts[1])}` : "Si no eliges a nadie, se queda como pendiente por repartir."),
+        ...(n ? [el("div", { class: "imp-share-pay" }, [
+          el("div", { class: "field-hint", style: "margin:10px 0 4px;" }, "¿Ya te pagó alguien su parte?"),
+          ...ids.map((pid, idx) => {
+            const person = peopleList.find((x) => x.id === pid);
+            if (!person) return null;
+            const paidAcc = (row.sharePaid || {})[pid];
+            const on = !!paidAcc;
+            const chk = el("input", { type: "checkbox" });
+            chk.checked = on;
+            chk.addEventListener("change", () => {
+              row.sharePaid = { ...(row.sharePaid || {}) };
+              if (chk.checked) row.sharePaid[pid] = state.accountId; else delete row.sharePaid[pid];
+              renderReviewKeepScroll();
+            });
+            const line = el("label", { class: `imp-share-paid${on ? " on" : ""}` }, [chk, el("span", { style: "flex:1;min-width:0;" }, `${person.name} · ${Money.format(parts[idx + 1])}`), el("span", {}, on ? "Ya pagó" : "Aún no")]);
+            const kids2 = [line];
+            if (on) {
+              const sel = el("select", { class: "imp-cat", "aria-label": "Cuenta donde entró su pago" }, activeAccounts.map((a) => el("option", { value: a.id }, accountPickerLabel(a))));
+              sel.value = String(paidAcc);
+              sel.addEventListener("change", () => { row.sharePaid = { ...row.sharePaid, [pid]: parseInt(sel.value, 10) }; });
+              kids2.push(el("div", { class: "field-hint", style: "margin:4px 0 2px;" }, `¿En qué cuenta entró el pago de ${person.name}?`), sel);
+            }
+            return el("div", { class: "imp-share-paid-wrap" }, kids2);
+          }).filter(Boolean),
+          Object.keys(row.sharePaid || {}).length ? el("div", { class: "field-hint", style: "margin-top:6px;" }, "Si su pago aparece como renglón de un estado de cuenta, mejor márcalo ahí con “Reembolso de…” para no duplicarlo.") : null,
+        ].filter(Boolean))] : []),
       ]);
     }
 
@@ -1145,6 +1171,26 @@ async function renderImportStatement(root, params) {
         if (shareIds.length) {
           const parts = splitEvenly(r.m.amountCents, shareIds.length + 1);
           r.sharedSplit = { myShareCents: parts[0], participants: shareIds.map((personId, i) => ({ personId, shareCents: parts[i + 1], paid: false })) };
+        }
+        // Quienes ya pagaron su parte: se registra su pago (historial: no mueve saldos)
+        if (r.sharedSplit) {
+          for (const part of r.sharedSplit.participants) {
+            const accId = (r.sharePaid || {})[part.personId];
+            if (!accId || part.shareCents <= 0) continue;
+            const person = peopleList.find((x) => x.id === part.personId);
+            const colId = await DB.add("collections", { personId: part.personId, amountCents: part.shareCents, method: "transfer", date: r.m.date, note: `Parte de ${r.name && r.name.trim() ? r.name.trim() : r.m.description}`, accountId: accId, cycleId: null, createdAt: now });
+            const reimbId = await DB.add("transactions", {
+              type: "income", amountCents: part.shareCents, accountId: accId, toAccountId: null, categoryId: null,
+              merchant: `Reembolso · ${person ? person.name : "—"}`, note: `Parte de ${r.name && r.name.trim() ? r.name.trim() : r.m.description}`,
+              date: r.m.date, isRecurring: false, recurringDay: null, attachment: null, source: "reembolso", reimbursement: true,
+              collectionId: colId, pendingSplit: false, importBatch: batch, balanceApplied: false, createdAt: now,
+            });
+            const col = await DB.get("collections", colId);
+            col.reimbursementTxId = reimbId;
+            await DB.put("collections", col);
+            part.paid = true;
+            part.collectionId = colId;
+          }
         }
         idByRow[r.i] = await DB.add("transactions", {
           type: r.transfer ? "transfer" : r.refund ? "income" : "expense",
