@@ -58,6 +58,38 @@ const StatementImporters = {
     return null;
   },
   /**
+   * Datos para consultar el CEP de Banxico (solo transferencias SPEI con clave de rastreo).
+   * Devuelve null si el movimiento no trae clave de rastreo.
+   */
+  cepInfo(m, ownBank) {
+    const raw = String(m.rawDescription || "").replace(/\s+/g, " ");
+    if (!/SPEI|Dep[oó]sito SPEI|Transferencia SPEI/i.test(raw)) return null;
+    let tracking = (/Clave de rastreo\s+([A-Za-z0-9]{6,30})/i.exec(raw) || [])[1] || null;
+    if (!tracking) {
+      // BBVA: la clave va suelta; tiene letras y números (la CLABE y las referencias son solo números)
+      tracking = raw.split(/\s+/).find((t) => /^[A-Z0-9]{10,30}$/.test(t) && /[A-Z]/.test(t) && /\d/.test(t) && !/^REFERENCIA$/i.test(t)) || null;
+    }
+    if (!tracking) return null;
+    const incoming = m.kind === "refund";
+    let other = (/(?:Recibido de|Enviado a)\s+(.+?)\.\s/i.exec(raw) || [])[1] || null;
+    if (!other) other = (/SPEI\s+(?:RECIBIDO|ENVIADO)\s*(.+?)\s+(?=\d)/i.exec(raw) || [])[1] || null;
+    let clabe = (/(?:De|A) la cuenta\s+(\d{10,20})/i.exec(raw) || [])[1] || null;
+    if (!clabe) {
+      const t = raw.split(/\s+/).find((x) => /^0{0,2}\d{18}$/.test(x) && x.replace(/^0+/, "").length >= 16);
+      clabe = t ? t.slice(-18) : null;
+    }
+    const [y, mo, d] = String(m.date).split("-");
+    return {
+      tracking,
+      date: m.date,
+      dateMx: `${d}/${mo}/${y}`,
+      issuer: incoming ? other : ownBank || null,
+      receiver: incoming ? ownBank || null : other,
+      amount: (m.amountCents / 100).toFixed(2),
+      otherClabe: clabe,
+    };
+  },
+  /**
    * Compras a meses que se ven en el estado de cuenta: "10 DE 12 MERCADO PAGO ..." significa
    * cuota 10 de 12. Devuelve un plan por comercio con la cuota en la que vas y cuántas faltan.
    */
