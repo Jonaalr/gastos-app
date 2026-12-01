@@ -1016,7 +1016,9 @@ body[data-route="/accounts"] .fab { display: none; }
 .fsel-check { color: var(--accent); font-weight: 700; }
 
 /* ---------- Sin desplazamiento horizontal (campos de fecha y hojas) ---------- */
-html, body { overflow-x: hidden; max-width: 100vw; }
+/* body no debe ser contenedor de scroll: con overscroll-behavior en contain, la rueda del ratón no llegaba a la página (en computadora) */
+html { overflow-x: hidden; max-width: 100vw; }
+body { overflow-x: clip; max-width: 100vw; }
 .sheet { overflow-x: hidden; }
 .sheet-body, .sheet > div { max-width: 100%; min-width: 0; }
 .form-group input[type="date"],
