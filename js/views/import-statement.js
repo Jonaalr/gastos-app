@@ -67,7 +67,7 @@ function categoryOptions(categories) {
 
 async function renderImportStatement(root, params) {
   Router.guard = null;
-  const [accounts, categories, allTx, memory, installmentPlans, transferMemory, peopleList] = await Promise.all([
+  const [accounts, categories, allTx, memory, installmentPlans, transferMemory, peopleList, loansList, debtsList] = await Promise.all([
     DB.getAll("accounts"),
     DB.getAll("categories"),
     DB.getAll("transactions"),
@@ -75,6 +75,8 @@ async function renderImportStatement(root, params) {
     DB.getMeta("installments", []),
     DB.getMeta("transferAccounts", {}),
     DB.getAll("people"),
+    DB.getMeta("loans", []),
+    DB.getMeta("debts", []),
   ]);
   peopleList.sort((a, b) => a.name.localeCompare(b.name));
   const activeAccounts = accounts.filter((a) => !a.archived).sort(accountPickerCompare);
@@ -495,6 +497,17 @@ async function renderImportStatement(root, params) {
     return last ? last.split.participants.map((p) => p.personId).filter((id) => known.has(id)) : [];
   }
 
+  /** Préstamos que te deben (si el movimiento es un abono) o deudas que tú pagas (si es un cargo) */
+  function payTargets(row) {
+    const income = !!row.refund;
+    const list = income ? loansList : debtsList;
+    return list.map((x) => {
+      const owed = income ? loanStatus(x).owed : debtRemainingCents(x);
+      const matches = (x.payments || []).filter((p) => !p.importKey && p.amountCents === row.m.amountCents && Math.abs(DateUtil.daysBetween(p.date, row.m.date)) <= 10);
+      return { id: x.id, name: x.name, owed, matches };
+    }).filter((t) => t.owed > 0 || t.matches.length);
+  }
+
   function renderRow(row) {
     const m = row.m;
     const chk = el("input", { type: "checkbox" });
@@ -639,6 +652,7 @@ async function renderImportStatement(root, params) {
       e.preventDefault();
       const key = StatementImporters.merchantKey(m.description);
       if (!row.transfer) {
+        row.payLink = false;
         row.transfer = true;
         row.refund = false;
         row.categoryId = null;
@@ -658,12 +672,33 @@ async function renderImportStatement(root, params) {
       renderReviewKeepScroll();
     });
 
+    // Pago de un préstamo (te pagaron) o abono a una deuda (tú pagaste): se une al pago que ya registraste o se registra aquí
+    const payTargetsNow = row.transfer || row.cardPayment || row.reimburse ? [] : payTargets(row);
+    const payBtn = payTargetsNow.length || row.payLink
+      ? el("button", { type: "button", class: `imp-share${row.payLink ? " on" : ""}` }, `${row.payLink ? "✓ " : ""}${row.refund ? "Pago de préstamo" : "Abono a deuda"}`)
+      : null;
+    if (payBtn) payBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      row.payLink = !row.payLink;
+      if (row.payLink) {
+        row.categoryId = null;
+        const t = payTargetsNow.find((x) => x.matches.length) || payTargetsNow[0];
+        row.payId = t ? t.id : null;
+        row.payMode = t && t.matches.length ? "existing" : "new";
+        row.payExistingId = t && t.matches.length ? t.matches[0].id : null;
+      } else {
+        row.categoryId = row.refund ? null : StatementImporters.suggestCategoryId(m.description, expenseCategories, memory);
+      }
+      renderReviewKeepScroll();
+    });
+
     // Abono de una persona (te pagó algo): reembolso ligado a ella, no ingreso
     const reimburseBtn = el("button", { type: "button", class: `imp-share${row.reimburse ? " on" : ""}` }, row.reimburse ? "✓ Reembolso de…" : "Reembolso de…");
     reimburseBtn.addEventListener("click", (e) => {
       e.preventDefault();
       row.reimburse = !row.reimburse;
       if (row.reimburse) {
+        row.payLink = false;
         row.transfer = false; row.refund = true; row.categoryId = null;
         // Si hay un gasto con el mismo monto, se propone; tú puedes cambiarlo
         const best = reimburseCandidates(row).find((c) => c.exact);
@@ -730,15 +765,47 @@ async function renderImportStatement(root, params) {
       dupPanel = el("div", { class: "imp-dup" }, kids);
     }
 
-    const tags = row.cardPayment ? [] : [transferBtn, ...(row.transfer || !row.refund ? [] : [reimburseBtn]), ...(row.transfer ? [] : [shareBtn])];
+    const tags = row.cardPayment ? [] : [transferBtn, ...(row.transfer || !row.refund ? [] : [reimburseBtn]), ...(payBtn ? [payBtn] : []), ...(row.transfer || row.payLink ? [] : [shareBtn])];
     if (m.holder === "digital") tags.push(el("span", { class: "imp-tag" }, "Tarjeta digital"));
-    if (row.refund && !row.reimburse) tags.push(el("span", { class: "imp-tag ok" }, "Ingreso"));
+    if (row.refund && !row.reimburse && !row.payLink) tags.push(el("span", { class: "imp-tag ok" }, "Ingreso"));
+    if (row.payLink) tags.push(el("span", { class: "imp-tag ok" }, row.refund ? "Pago de préstamo · no es ingreso" : "Abono a deuda"));
     if (row.refund && row.reimburse) tags.push(el("span", { class: "imp-tag ok" }, "Reembolso · no es ingreso"));
     if (row.cardPayment) tags.push(el("span", { class: "imp-tag" }, "Pago de tarjeta · no es gasto"));
     else if (row.transfer) tags.push(el("span", { class: "imp-tag" }, "Entre mis cuentas · no es gasto"));
 
     // Tarjeta destino del pago (solo transferencias)
     const destList = row.cardPayment ? creditAccounts : otherAccounts;
+    // Panel del pago de préstamo / abono a deuda
+    let payPanel = null;
+    if (row.payLink && !row.reimburse && !row.transfer) {
+      const targets = payTargetsNow.length ? payTargetsNow : payTargets(row);
+      const cur = targets.find((t) => t.id === row.payId) || targets[0] || null;
+      const pickEl = el("select", { class: "imp-cat" }, targets.map((t) => el("option", { value: t.id }, `${t.name} · ${row.refund ? "te deben" : "faltan"} ${Money.format(t.owed)}`)));
+      if (cur) pickEl.value = cur.id;
+      pickEl.addEventListener("change", () => {
+        row.payId = pickEl.value;
+        const t = targets.find((x) => x.id === pickEl.value);
+        row.payMode = t && t.matches.length ? "existing" : "new";
+        row.payExistingId = t && t.matches.length ? t.matches[0].id : null;
+        renderReviewKeepScroll();
+      });
+      const kids = [el("div", { class: "field-hint", style: "margin:6px 0 4px;" }, row.refund ? "¿De qué préstamo es este pago?" : "¿A qué deuda es este abono?"), pickEl];
+      if (cur && cur.matches.length) {
+        const mkMode = (mode, text) => {
+          const b = el("button", { type: "button", class: `imp-dup-btn${row.payMode === mode ? " primary" : ""}` }, text);
+          b.addEventListener("click", (e) => { e.preventDefault(); row.payMode = mode; renderReviewKeepScroll(); });
+          return b;
+        };
+        const pay = cur.matches.find((p) => p.id === row.payExistingId) || cur.matches[0];
+        kids.push(el("div", { class: "field-hint", style: "margin:8px 0 4px;" }, `Ya tienes un pago registrado: ${DateUtil.formatShort(pay.date)} · ${Money.format(pay.amountCents)}`));
+        kids.push(el("div", { class: "imp-dup-btns" }, [mkMode("existing", "Es ese pago"), mkMode("new", "Es otro pago")]));
+        kids.push(el("div", { class: "field-hint", style: "margin-top:6px;" }, row.payMode === "existing" ? "No se registra otro pago: se une al que ya tienes." : "Se registrará como un pago nuevo."));
+      } else {
+        kids.push(el("div", { class: "field-hint", style: "margin-top:6px;" }, "No tienes un pago igual registrado: se registrará aquí y baja lo que falta."));
+      }
+      payPanel = el("div", { class: "imp-share-panel" }, kids);
+    }
+
     let reimbursePanel = null;
     if (row.refund && row.reimburse) {
       const kind = row.reimburseKind || "person";
@@ -811,8 +878,9 @@ async function renderImportStatement(root, params) {
         ...(sharePanel ? [sharePanel] : []),
         ...(destSelect ? [el("div", { class: "field-hint", style: "margin:6px 0 2px;" }, row.cardPayment ? "Tarjeta a la que se pagó" : "Cuenta a la que se fue")] : []),
         ...(destSelect ? [destSelect] : []),
-        ...(row.transfer || row.reimburse || linkedId ? [] : [select]),
+        ...(row.transfer || row.reimburse || row.payLink || linkedId ? [] : [select]),
         ...(reimbursePanel ? [reimbursePanel] : []),
+        ...(payPanel ? [payPanel] : []),
         comment,
       ]),
     ]);
@@ -888,6 +956,63 @@ async function renderImportStatement(root, params) {
     await DB.put("collections", saved);
   }
 
+  /** Pago de un préstamo (te pagaron) o abono a una deuda: une el movimiento a un pago que ya existe o lo registra */
+  async function saveImportedLoanOrDebtPayment(r, batch, now) {
+    const income = !!r.refund;
+    const key = income ? "loans" : "debts";
+    const list = await DB.getMeta(key, []);
+    const target = list.find((x) => String(x.id) === String(r.payId));
+    const name = target ? target.name : income ? "préstamo" : "deuda";
+    const note = [r.comment && r.comment.trim(), r.m.rawDescription.replace(/\s+/g, " ")].filter(Boolean).join(" · ");
+    const existingPay = target && r.payMode === "existing" ? (target.payments || []).find((p) => p.id === r.payExistingId) : null;
+
+    // Abono a una deuda ya reflejado como gasto: ese gasto es el movimiento
+    if (!income && existingPay && existingPay.transactionId) {
+      const tx = await DB.get("transactions", existingPay.transactionId);
+      if (tx && !tx.importKey) {
+        tx.importKey = r.importKey;
+        tx.importBatch = batch;
+        tx.note = [tx.note, ...[r.m.rawDescription.replace(/\s+/g, " ")].filter((x) => !(tx.note || "").includes(x))].filter(Boolean).join(" · ");
+        await DB.put("transactions", tx);
+        existingPay.importKey = r.importKey;
+        await DB.setMeta(key, list);
+        return;
+      }
+    }
+    const txId = await DB.add("transactions", {
+      type: income ? "income" : "expense",
+      amountCents: r.m.amountCents,
+      accountId: state.accountId,
+      toAccountId: null,
+      categoryId: null,
+      merchant: income ? `Pago de préstamo · ${name}` : `Abono: ${name}`,
+      note: note || (income ? "Pago de préstamo" : "Abono a deuda"),
+      date: r.m.date,
+      isRecurring: false,
+      recurringDay: null,
+      attachment: null,
+      split: null,
+      source: income ? "prestamo" : "debt",
+      reimbursement: income, // lo que te pagan de un préstamo no es ingreso
+      pendingSplit: false,
+      importKey: r.importKey,
+      importBatch: batch,
+      balanceApplied: false, // el saldo del banco ya lo incluye
+      createdAt: now,
+    });
+    if (target) {
+      if (existingPay) {
+        existingPay.importKey = r.importKey;
+        if (!income) existingPay.transactionId = txId;
+      } else {
+        target.payments = [...(target.payments || []), income
+          ? { id: uid(), date: r.m.date, amountCents: r.m.amountCents, accountId: state.accountId, importKey: r.importKey }
+          : { id: uid(), date: r.m.date, amountCents: r.m.amountCents, note, accountId: state.accountId, transactionId: txId, importKey: r.importKey }];
+      }
+      await DB.setMeta(key, list);
+    }
+  }
+
   /** Reembolso (o cargo eliminado) de un gasto: se liga a ese gasto y no cuenta como ingreso */
   async function saveImportedRefundOfExpense(r, targetId, batch, now) {
     const target = await DB.get("transactions", targetId);
@@ -920,6 +1045,13 @@ async function renderImportStatement(root, params) {
     go.textContent = "Importando…";
     const { info } = state.parsed;
     const chosen = importable();
+    const sinPrestamo = chosen.some((r) => r.payLink && !r.payId);
+    if (sinPrestamo) {
+      toast("Elige el préstamo o la deuda de cada pago", "error");
+      go.disabled = false;
+      go.textContent = "Importar";
+      return;
+    }
     const isRefundRow = (r) => r.reimburse && r.refund;
     const sinPersona = chosen.some((r) => isRefundRow(r) && r.reimburseKind !== "expense" && !r.personId && !(r.personChoice === "__new" && (r.newPersonName || "").trim()));
     const sinGasto = chosen.some((r) => isRefundRow(r) && r.reimburseKind === "expense" && !r.reimbTarget);
@@ -947,6 +1079,12 @@ async function renderImportStatement(root, params) {
       const idByRow = {}; // movimiento del estado de cuenta -> id del gasto guardado (para ligar reembolsos)
       const refundsOfExpenses = [];
       for (const r of chosen) {
+        if (r.payLink && !r.transfer && !r.reimburse) {
+          await saveImportedLoanOrDebtPayment(r, batch, now);
+          const mk0 = DateUtil.monthKey(r.m.date);
+          monthCount[mk0] = (monthCount[mk0] || 0) + 1;
+          continue;
+        }
         if (r.reimburse && r.refund) {
           if (r.reimburseKind === "expense") refundsOfExpenses.push(r);
           else await saveImportedReimbursement(r, batch, now);
