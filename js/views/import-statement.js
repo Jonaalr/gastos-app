@@ -663,6 +663,17 @@ async function renderImportStatement(root, params) {
     }).filter((t) => t.owed > 0 || t.matches.length);
   }
 
+  /** La otra cuenta tuya que nombra el movimiento ("Spei enviado mifel" -> tu cuenta Mifel); prefiere cuentas que no sean de crédito */
+  function guessOwnAccount(row) {
+    const text = normTxt(`${row.m.description} ${row.m.rawDescription || ""}`).replace(/[^a-z0-9]+/g, " ");
+    const generic = new Set(["credito", "debito", "tarjeta", "cuenta", "ahorro", "ahorros", "efectivo", "banco", "bank", "digital", "mexico"]);
+    const hits = activeAccounts.filter((a) => a.id !== state.accountId).filter((a) => {
+      const words = [a.bank, ...String(a.name || "").split(/\s+/)].map((w) => normTxt(w).replace(/[^a-z0-9]+/g, "")).filter((w) => w.length >= 2 && !generic.has(w));
+      return words.some((w) => (w.length >= 4 ? text.includes(w) : (" " + text + " ").includes(" " + w + " ")));
+    });
+    return (hits.find((a) => a.type !== "credit") || hits[0] || {}).id || null;
+  }
+
   /** Transferencias que ya tienes con el mismo monto cerca de la fecha (para unirlas en vez de duplicarlas) */
   function xferCandidates(row) {
     const m = row.m;
@@ -848,7 +859,7 @@ async function renderImportStatement(root, params) {
         row.transfer = true;
         row.refund = false;
         row.categoryId = null;
-        row.toAccountId = otherAccounts[0] ? otherAccounts[0].id : null;
+        row.toAccountId = guessOwnAccount(row) || (otherAccounts[0] ? otherAccounts[0].id : null);
         // Mismo comercio en los demás movimientos sin tocar
         for (const other of state.rows) {
           if (other !== row && !other.manual && !other.transfer && !other.cardPayment && StatementImporters.merchantKey(other.m.description) === key) {
