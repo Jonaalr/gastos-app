@@ -168,6 +168,7 @@ async function renderImportStatement(root, params) {
   const reviewBox = el("div", { id: "imp-review" });
   root.appendChild(reviewBox);
 
+
   accountSelect.addEventListener("change", () => {
     state.accountId = parseInt(accountSelect.value, 10);
   });
@@ -201,6 +202,7 @@ async function renderImportStatement(root, params) {
         return;
       }
       const parsed = importer.parse(lines);
+      state.lines = lines; // para guardar el avance y poder retomarlo
       if (parsed.movements.length === 0) {
         status.textContent = "Reconocí el estado de cuenta pero no encontré movimientos.";
         return;
@@ -325,10 +327,85 @@ async function renderImportStatement(root, params) {
     return changes;
   }
 
+  // ---------- Borrador: el avance se guarda en este dispositivo para retomarlo si se recarga la página ----------
+  const DRAFT_KEY = "gastos.importDraft.v1";
+  const SKIP_FIELDS = new Set(["m", "dup", "i", "importKey", "already"]);
+  function saveDraft() {
+    if (!state.parsed || !state.lines || !state.rows.length) return;
+    try {
+      const rows = {};
+      for (const r of state.rows) {
+        const o = {};
+        for (const [k, v] of Object.entries(r)) {
+          if (SKIP_FIELDS.has(k)) continue;
+          try { JSON.stringify(v); o[k] = v; } catch (e) { /* no se guarda lo que no se puede serializar */ }
+        }
+        rows[r.importKey] = o;
+      }
+      const draft = {
+        savedAt: new Date().toISOString(),
+        accountId: state.accountId,
+        lines: state.lines,
+        rows,
+        installments: (state.installments || []).map((p) => ({ key: p.key, checked: p.checked })),
+        updateCard: !!state.updateCard,
+        summary: `${state.parsed.info.bank} · ${state.parsed.info.cardName}${state.parsed.info.last4 ? " ···" + state.parsed.info.last4 : ""}`,
+        period: state.parsed.info.periodStart && state.parsed.info.periodEnd ? `${DateUtil.formatShort(state.parsed.info.periodStart)} – ${DateUtil.formatShort(state.parsed.info.periodEnd)}` : "",
+        selected: state.rows.filter((r) => r.selected).length,
+        total: state.rows.length,
+      };
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    } catch (e) { /* si no cabe o no hay almacenamiento, simplemente no se guarda */ }
+  }
+  let draftTimer = null;
+  function scheduleSave() { clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 400); }
+  function clearDraft() { clearTimeout(draftTimer); try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* nada */ } }
+  function loadDraft() { try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || "null"); } catch (e) { return null; } }
+  ["input", "change", "click"].forEach((ev) => reviewBox.addEventListener(ev, scheduleSave));
+
+  // Se vuelve a leer el estado de cuenta con la versión actual de la app y se encima lo que ya habías decidido
+  function resumeDraft(draft) {
+    const importer = StatementImporters.detect(draft.lines);
+    const parsed = importer ? importer.parse(draft.lines) : null;
+    if (!parsed || !parsed.movements.length) { clearDraft(); status.textContent = "No pude retomar ese avance. Vuelve a elegir el estado de cuenta."; return false; }
+    state.importer = importer;
+    state.parsed = parsed;
+    state.lines = draft.lines;
+    state.accountId = activeAccounts.some((a) => a.id === draft.accountId) ? draft.accountId : state.accountId;
+    accountSelect.value = state.accountId;
+    prepareRows();
+    for (const r of state.rows) {
+      const saved = draft.rows && draft.rows[r.importKey];
+      if (saved && !(r.already && !state.allowRe)) Object.assign(r, saved);
+    }
+    for (const p of state.installments || []) {
+      const sp = (draft.installments || []).find((x) => x.key === p.key);
+      if (sp) p.checked = sp.checked;
+    }
+    state.updateCard = !!draft.updateCard && state.cardChanges.length > 0;
+    return true;
+  }
+
+  // ¿Quedó una importación a medias?
+  const pendingDraft = loadDraft();
+  if (pendingDraft && pendingDraft.lines) {
+    const when = pendingDraft.savedAt ? new Date(pendingDraft.savedAt).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+    const draftCard = el("div", { class: "card imp-already", id: "imp-draft" }, [
+      el("div", { style: "font-weight:700;margin-bottom:4px;" }, "Tienes una importación sin terminar"),
+      el("div", { class: "field-hint" }, `${pendingDraft.summary}${pendingDraft.period ? " · " + pendingDraft.period : ""} · ${pendingDraft.selected} de ${pendingDraft.total} movimientos marcados${when ? " · guardado " + when : ""}`),
+    ]);
+    const go2 = el("button", { type: "button", class: "btn", style: "margin-top:10px;width:100%;", id: "imp-draft-resume" }, "Continuar donde iba");
+    const drop = el("button", { type: "button", class: "imp-dup-btn", style: "margin-top:8px;width:100%;", id: "imp-draft-drop" }, "Descartar y empezar de nuevo");
+    go2.addEventListener("click", () => { if (resumeDraft(pendingDraft)) { draftCard.remove(); renderReview(); } });
+    drop.addEventListener("click", () => { clearDraft(); draftCard.remove(); });
+    draftCard.append(go2, drop);
+    root.insertBefore(draftCard, pickCard);
+  }
+
   // ---------- Paso 2: revisión ----------
   function renderReview() {
     // Ya hay movimientos revisados: avisar antes de salir de la pantalla
-    Router.guard = { active: true, message: "Estás a punto de cerrar esta sección. ¿Estás seguro? Se pierde toda la información que llevabas." };
+    Router.guard = { active: true, message: "Vas a salir de la importación. Tu avance queda guardado en este dispositivo y podrás retomarlo al volver. ¿Salir?" };
     reviewBox.innerHTML = "";
     const { info, reconciliation, warnings, movements } = state.parsed;
     const payments = movements.filter((m) => m.kind === "payment");
@@ -418,6 +495,7 @@ async function renderImportStatement(root, params) {
     reviewBox.appendChild(bar);
     bar.querySelector("#imp-go").addEventListener("click", doImport);
     refreshBar();
+    scheduleSave();
   }
 
   /** Tarjeta con las compras a meses detectadas: cuota en la que vas y total de cuotas */
@@ -1421,6 +1499,7 @@ async function renderImportStatement(root, params) {
       const topMonth = Object.entries(monthCount).sort((a, b) => b[1] - a[1])[0];
       const skipped = state.rows.filter((r) => r.selected && r.transfer && !r.toAccountId).length;
       toast(`${chosen.length - linked} movimientos importados${linked ? ` · ${linked} unidos a gastos que ya tenías` : ""}${skipped ? ` · ${skipped} pago(s) sin tarjeta, no importados` : ""}`, "success");
+      clearDraft();
       Router.guard = null;
       Router.navigate(`/transactions?month=${topMonth ? topMonth[0] : DateUtil.monthKey()}`);
     } catch (err) {
