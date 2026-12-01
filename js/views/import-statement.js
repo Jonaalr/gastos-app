@@ -776,7 +776,7 @@ async function renderImportStatement(root, params) {
       dupPanel = el("div", { class: "imp-dup" }, kids);
     }
 
-    const tags = row.cardPayment ? [] : [transferBtn, ...(row.transfer || !row.refund ? [] : [reimburseBtn]), ...(payBtn ? [payBtn] : []), ...(row.transfer || row.payLink ? [] : [shareBtn])];
+    const tags = row.cardPayment ? [] : [transferBtn, ...(row.transfer || !row.refund ? [] : [reimburseBtn]), ...(payBtn ? [payBtn] : []), ...(row.transfer || row.payLink || row.refund ? [] : [shareBtn])];
     if (m.holder === "digital") tags.push(el("span", { class: "imp-tag" }, "Tarjeta digital"));
     if (row.refund && !row.reimburse && !row.payLink) tags.push(el("span", { class: "imp-tag ok" }, "Ingreso"));
     if (row.payLink) tags.push(el("span", { class: "imp-tag ok" }, row.refund ? "Pago de préstamo · no es ingreso" : "Abono a deuda"));
@@ -1160,7 +1160,7 @@ async function renderImportStatement(root, params) {
           attachment: null,
           source: "import",
           split: r.sharedSplit || null,
-          pendingSplit: !!r.shared && !r.sharedSplit,
+          pendingSplit: !!r.shared && !r.refund && !r.transfer && !r.sharedSplit,
           importKey: r.importKey,
           importBatch: batch,
           balanceApplied: false, // historial: el saldo de la cuenta ya lo incluye
