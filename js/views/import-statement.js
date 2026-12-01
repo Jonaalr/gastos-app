@@ -446,12 +446,14 @@ async function renderImportStatement(root, params) {
     const list = [];
     for (const o of state.rows) {
       if (o.i === row.i || o.m.kind !== "charge" || o.refund) continue;
-      list.push({ value: `r:${o.i}`, exact: o.m.amountCents === amt, d: near(o.m.date), label: `${o.name || o.m.description} · ${DateUtil.formatShort(o.m.date)} · ${Money.format(o.m.amountCents)} (de este estado de cuenta)` });
+      const oc = categories.find((c) => c.id === o.categoryId);
+      list.push({ value: `r:${o.i}`, exact: o.m.amountCents === amt, cents: o.m.amountCents, d: near(o.m.date), cat: oc ? oc.name : "", raw: o.m.rawDescription || "", label: `${o.name || o.m.description} · ${DateUtil.formatShort(o.m.date)} · ${Money.format(o.m.amountCents)} (de este estado de cuenta)` });
     }
     for (const t of allTx) {
       if (t.type !== "expense") continue; // de cualquier mes y de cualquier cuenta (p. ej. lo pagaste en efectivo), ya importado o registrado a mano
       const acc = t.accountId !== state.accountId ? accounts.find((a) => a.id === t.accountId) : null;
-      list.push({ value: `t:${t.id}`, exact: t.amountCents === amt, d: near(t.date), acct: acc ? acc.name : "", label: `${t.merchant || "Gasto"} · ${DateUtil.formatShort(t.date)} · ${Money.format(t.amountCents)}` });
+      const tc = categories.find((c) => c.id === t.categoryId);
+      list.push({ value: `t:${t.id}`, exact: t.amountCents === amt, cents: t.amountCents, d: near(t.date), acct: acc ? acc.name : "", cat: tc ? tc.name : "", raw: "", label: `${t.merchant || "Gasto"} · ${DateUtil.formatShort(t.date)} · ${Money.format(t.amountCents)}` });
     }
     list.sort((a, b) => (b.exact - a.exact) || (a.d - b.d));
     // Todos los del mismo monto (de cualquier mes) y, además, los 60 más cercanos en fecha
@@ -470,7 +472,7 @@ async function renderImportStatement(root, params) {
     const close = () => backdrop.remove();
     backdrop.addEventListener("pointerdown", (e) => { if (e.target === backdrop) close(); });
 
-    const search = el("input", { type: "search", class: "imp-pick-search", placeholder: "Nombre, monto o fecha", autocomplete: "off" });
+    const search = el("input", { type: "search", class: "imp-pick-search", placeholder: "Nombre, categoría, monto o fecha", autocomplete: "off" });
     const chips = el("div", { class: "imp-pick-chips" });
     const listBox = el("div", { class: "imp-pick-sheet-list" });
     const useBtn = el("button", { type: "button", class: "btn", style: "width:100%;" }, "Usar este gasto");
@@ -485,7 +487,7 @@ async function renderImportStatement(root, params) {
       }
       const q = fold(search.value).split(/\s+/).filter(Boolean);
       let shown = everything.filter((c) => (filter === "exact" ? c.exact : filter === "stmt" ? c.value.startsWith("r:") : true));
-      shown = shown.filter((c) => q.every((w) => fold(c.label).includes(w))).slice(0, 80);
+      shown = shown.filter((c) => { const hay = fold(`${c.label} ${c.cat || ""} ${c.raw || ""} ${(c.cents || 0) / 100}`); return q.every((w) => hay.includes(w)); }).slice(0, 80);
       listBox.innerHTML = "";
       if (!shown.length) listBox.appendChild(el("div", { class: "field-hint", style: "padding:14px;" }, "No encontré gastos con eso. Prueba con otro filtro."));
       for (const c of shown) {
@@ -495,7 +497,7 @@ async function renderImportStatement(root, params) {
           el("span", { class: "imp-pick-radio", "aria-hidden": "true" }),
           el("span", { class: "imp-pick-label" }, [
             el("div", { class: "imp-dup-main" }, parts[0]),
-            el("div", { class: "field-hint" }, [parts[1], c.value.startsWith("r:") ? "Este estado" : "", c.acct || ""].filter(Boolean).join(" · ")),
+            el("div", { class: "field-hint" }, [parts[1], c.value.startsWith("r:") ? "Este estado" : "", c.cat || "", c.acct || ""].filter(Boolean).join(" · ")),
           ]),
           el("span", { class: "imp-pick-amt" }, parts[2] || ""),
         ]);
