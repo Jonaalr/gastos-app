@@ -691,7 +691,7 @@ async function renderImportStatement(root, params) {
   /** Hoja con los datos para buscar el CEP en Banxico: tocas un dato y se copia */
   function openCepSheet(cep) {
     const backdrop = el("div", { class: "sheet-backdrop" });
-    const sheet = el("div", { class: "sheet" });
+    const sheet = el("div", { class: "sheet imp-cep-sheet" });
     backdrop.appendChild(sheet);
     document.body.appendChild(backdrop);
     const close = () => backdrop.remove();
@@ -817,6 +817,14 @@ async function renderImportStatement(root, params) {
       row.showDetail = !row.showDetail;
       renderReviewKeepScroll();
     });
+    // CEP de Banxico: solo en SPEI con clave de rastreo (icono de banco junto al de detalle)
+    const cepRaw = row.cardPayment ? null : StatementImporters.cepInfo(m, state.parsed && state.parsed.info && state.parsed.info.bank);
+    let cepIconBtn = null;
+    if (cepRaw) {
+      cepIconBtn = el("button", { type: "button", class: "imp-detail", title: "Quién fue (CEP de Banxico)", "aria-label": "Ver quién fue en el CEP de Banxico" });
+      cepIconBtn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10l9-6 9 6"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8"/><path d="M3 20h18"/></svg>';
+      cepIconBtn.addEventListener("click", (e) => { e.preventDefault(); openCepSheet({ ...cepRaw, incoming: m.kind === "refund" }); });
+    }
     const accountOfRow = activeAccounts.find((a) => a.id === state.accountId);
     const detail = el("div", { class: "imp-detail-box" }, [
       el("div", { class: "imp-detail-k" }, "Fecha"), el("div", {}, DateUtil.formatShort(m.date)),
@@ -1022,10 +1030,7 @@ async function renderImportStatement(root, params) {
       dupPanel = el("div", { class: "imp-dup" }, kids);
     }
 
-    const cepRaw = row.cardPayment ? null : StatementImporters.cepInfo(m, state.parsed && state.parsed.info && state.parsed.info.bank);
-    const cepBtn = cepRaw ? el("button", { type: "button", class: "imp-share" }, "Quién fue (CEP)") : null;
-    if (cepBtn) cepBtn.addEventListener("click", (e) => { e.preventDefault(); openCepSheet({ ...cepRaw, incoming: m.kind === "refund" }); });
-    const tags = row.cardPayment ? [] : [transferBtn, ...(cepBtn ? [cepBtn] : []), ...(row.transfer || !row.refund ? [] : [reimburseBtn]), ...(payBtn ? [payBtn] : []), ...(row.transfer || row.payLink || row.refund ? [] : [shareBtn])];
+    const tags = row.cardPayment ? [] : [transferBtn, ...(row.transfer || !row.refund ? [] : [reimburseBtn]), ...(payBtn ? [payBtn] : []), ...(row.transfer || row.payLink || row.refund ? [] : [shareBtn])];
     if (m.holder === "digital") tags.push(el("span", { class: "imp-tag" }, "Tarjeta digital"));
     if (row.refund && !row.reimburse && !row.payLink) tags.push(el("span", { class: "imp-tag ok" }, "Ingreso"));
     if (row.payLink) tags.push(el("span", { class: "imp-tag ok" }, row.refund ? "Pago de préstamo · no es ingreso" : "Abono a deuda"));
@@ -1176,7 +1181,7 @@ async function renderImportStatement(root, params) {
     const wrap = el("div", { class: `imp-row${row.selected ? "" : " off"}` }, [
       el("label", { class: "imp-check" }, [chk]),
       el("div", { class: "imp-main" }, [
-        el("div", { class: "imp-top" }, [nameWrap, el("span", { class: `imp-amount ${amountClass}` }, `${amountSign}${Money.format(m.amountCents)}`), detailBtn]),
+        el("div", { class: "imp-top" }, [nameWrap, el("span", { class: `imp-amount ${amountClass}` }, `${amountSign}${Money.format(m.amountCents)}`), ...(cepIconBtn ? [cepIconBtn] : []), detailBtn]),
         el("div", { class: "imp-sub" }, [el("span", {}, DateUtil.formatShort(m.date)), ...tags]),
         ...(row.showDetail ? [detail] : []),
         ...(dupPanel ? [dupPanel] : []),
