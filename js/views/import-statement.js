@@ -407,10 +407,12 @@ async function renderImportStatement(root, params) {
       list.push({ value: `r:${o.i}`, exact: o.m.amountCents === amt, d: near(o.m.date), label: `${o.name || o.m.description} · ${DateUtil.formatShort(o.m.date)} · ${Money.format(o.m.amountCents)} (de este estado de cuenta)` });
     }
     for (const t of allTx) {
-      if (t.type !== "expense" || t.accountId !== state.accountId || t.importKey) continue;
+      if (t.type !== "expense" || t.accountId !== state.accountId) continue; // de cualquier mes, ya importado o registrado a mano
       list.push({ value: `t:${t.id}`, exact: t.amountCents === amt, d: near(t.date), label: `${t.merchant || "Gasto"} · ${DateUtil.formatShort(t.date)} · ${Money.format(t.amountCents)}` });
     }
-    return list.sort((a, b) => (b.exact - a.exact) || (a.d - b.d)).slice(0, 60);
+    list.sort((a, b) => (b.exact - a.exact) || (a.d - b.d));
+    // Todos los del mismo monto (de cualquier mes) y, además, los 60 más cercanos en fecha
+    return list.filter((c, i) => c.exact || i < 60);
   }
 
   function renderRow(row) {
