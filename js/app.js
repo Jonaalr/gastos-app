@@ -282,7 +282,18 @@ async function promptFirstName() {
       <input type="text" id="f-firstname" placeholder="Tu nombre">
     </div>
     <button class="btn" id="f-save-name">Empezar</button>
+    <button class="btn btn-secondary" id="f-import-backup" style="margin-top:10px;">Ya tengo un respaldo · Importar</button>
+    <input type="file" id="f-import-file" accept="application/json,.json" style="display:none;">
   `;
+  // Primera vez en otro aparato (por ejemplo la computadora): se puede restaurar el respaldo desde aquí
+  sheet.querySelector("#f-import-backup").addEventListener("click", () => sheet.querySelector("#f-import-file").click());
+  sheet.querySelector("#f-import-file").addEventListener("change", async (e) => {
+    await importBackup(e);
+    if (await DB.getMeta("userName")) {
+      backdrop.remove();
+      Router.render();
+    }
+  });
   sheet.querySelector("#f-save-name").addEventListener("click", async () => {
     const name = sheet.querySelector("#f-firstname").value.trim();
     if (name) await DB.setMeta("userName", name);
