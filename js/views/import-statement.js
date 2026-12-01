@@ -576,6 +576,15 @@ async function renderImportStatement(root, params) {
     }).filter((t) => t.owed > 0 || t.matches.length);
   }
 
+  /** Transferencias que ya tienes con el mismo monto cerca de la fecha (para unirlas en vez de duplicarlas) */
+  function xferCandidates(row) {
+    const m = row.m;
+    const claimed = new Set(state.rows.filter((o) => o !== row && typeof o.xferChoice === "number").map((o) => o.xferChoice));
+    return allTx
+      .filter((t) => t.type === "transfer" && !t.importKey && !claimed.has(t.id) && t.amountCents === m.amountCents && Math.abs(DateUtil.daysBetween(t.date, m.date)) <= 3 && (t.accountId === state.accountId || t.toAccountId === state.accountId))
+      .sort((a, b) => Math.abs(DateUtil.daysBetween(a.date, m.date)) - Math.abs(DateUtil.daysBetween(b.date, m.date)));
+  }
+
   function renderRow(row) {
     const m = row.m;
     const chk = el("input", { type: "checkbox" });
@@ -978,9 +987,35 @@ async function renderImportStatement(root, params) {
     }
 
     const incomingTransfer = row.transfer && !row.cardPayment && m.kind === "refund";
-    const counterpart = row.transfer && !row.cardPayment
-      ? allTx.find((t) => t.type === "transfer" && t.amountCents === m.amountCents && Math.abs(DateUtil.daysBetween(t.date, m.date)) <= 3 && (incomingTransfer ? t.toAccountId === state.accountId : t.accountId === state.accountId))
-      : null;
+    const xferCands = row.transfer && !row.cardPayment ? xferCandidates(row) : [];
+    let xferPanel = null;
+    if (xferCands.length) {
+      const accName = (id) => (accounts.find((a) => a.id === id) || {}).name || "—";
+      const descr = (t) => `${DateUtil.formatShort(t.date)} · ${accName(t.accountId)} → ${accName(t.toAccountId)} · ${Money.format(t.amountCents)}`;
+      const setX = (v) => { row.xferChoice = v; row.xferOpen = false; renderReviewKeepScroll(); };
+      const chosenTx = typeof row.xferChoice === "number" ? xferCands.find((t) => t.id === row.xferChoice) : null;
+      if (chosenTx) {
+        const undo = el("button", { type: "button", class: "imp-dup-undo" }, "Deshacer");
+        undo.addEventListener("click", (e) => { e.preventDefault(); setX(null); });
+        xferPanel = el("div", {}, [el("div", { class: "imp-dup-strip ok" }, [el("span", { style: "flex:1;min-width:0;" }, `✓ Unida a la transferencia del ${DateUtil.formatShort(chosenTx.date)}`), undo]), el("div", { class: "field-hint", style: "margin-top:4px;" }, `${descr(chosenTx)} · no se crea otra ni cambian los saldos.`)]);
+      } else if (row.xferChoice === "other") {
+        const chg = el("button", { type: "button", class: "imp-dup-undo" }, "Cambiar");
+        chg.addEventListener("click", (e) => { e.preventDefault(); setX(null); });
+        xferPanel = el("div", { class: "imp-dup-strip neutral" }, [el("span", { style: "flex:1;min-width:0;" }, "Se importa como transferencia nueva"), chg]);
+      } else {
+        xferPanel = el("div", {}, [
+          el("div", { class: "imp-dup-strip warn", style: "cursor:default;" }, [el("span", { style: "flex:1;min-width:0;" }, `Ya tienes una transferencia igual (${DateUtil.formatShort(xferCands[0].date)})`)]),
+          ...xferCands.map((t) => el("div", { class: "imp-dup-card" }, [
+            el("div", { class: "imp-dup-main" }, t.merchant || "Transferencia"),
+            el("div", { class: "field-hint" }, descr(t)),
+            el("div", { class: "imp-dup-btns" }, [
+              (() => { const b = el("button", { type: "button", class: "imp-dup-btn primary" }, "Es la misma"); b.addEventListener("click", (e) => { e.preventDefault(); setX(t.id); }); return b; })(),
+              (() => { const b = el("button", { type: "button", class: "imp-dup-btn" }, "Es otra"); b.addEventListener("click", (e) => { e.preventDefault(); setX("other"); }); return b; })(),
+            ]),
+          ])),
+        ]);
+      }
+    }
     const amountClass = row.transfer ? "transfer" : row.refund ? "income" : "expense";
     const amountSign = row.transfer ? "⇄ " : row.refund ? "+" : "-";
     const wrap = el("div", { class: `imp-row${row.selected ? "" : " off"}` }, [
@@ -993,7 +1028,7 @@ async function renderImportStatement(root, params) {
         ...(sharePanel ? [sharePanel] : []),
         ...(destSelect ? [el("div", { class: "field-hint", style: "margin:6px 0 2px;" }, row.cardPayment ? "Tarjeta a la que se pagó" : incomingTransfer ? "Cuenta de la que vino" : "Cuenta a la que se fue")] : []),
         ...(destSelect ? [destSelect] : []),
-        ...(destSelect && counterpart ? [el("div", { class: "field-hint", style: "margin:4px 0;color:var(--warn);" }, `Ya tienes una transferencia igual registrada (${DateUtil.formatShort(counterpart.date)}). Si es la misma, no la marques para no duplicarla.`)] : []),
+        ...(xferPanel ? [xferPanel] : []),
         ...(row.transfer || row.reimburse || row.payLink || linkedId ? [] : [select]),
         ...(reimbursePanel ? [reimbursePanel] : []),
         ...(payPanel ? [payPanel] : []),
@@ -1186,7 +1221,7 @@ async function renderImportStatement(root, params) {
       return;
     }
     // Movimientos parecidos a un gasto que ya tienes y sin decidir: avisar antes de crear duplicados
-    const sinDecidir = chosen.filter((r) => r.dup && r.dup.candidates && !r.transfer && !r.refund && r.dupChoice == null);
+    const sinDecidir = chosen.filter((r) => (r.dup && r.dup.candidates && !r.transfer && !r.refund && r.dupChoice == null) || (r.transfer && !r.cardPayment && r.xferChoice == null && xferCandidates(r).length));
     if (sinDecidir.length && !confirm(`${sinDecidir.length} movimiento${sinDecidir.length === 1 ? "" : "s"} se parece${sinDecidir.length === 1 ? "" : "n"} a gastos que ya tienes y no decidiste si son el mismo. Si continúas se importarán como gastos nuevos (puede quedar duplicado). ¿Continuar?`)) {
       go.disabled = false;
       go.textContent = "Importar";
@@ -1211,6 +1246,18 @@ async function renderImportStatement(root, params) {
           if (r.reimburseKind === "expense") refundsOfExpenses.push(r);
           else await saveImportedReimbursement(r, batch, now);
           continue;
+        }
+        if (r.transfer && typeof r.xferChoice === "number") {
+          // Es la transferencia que ya registraste: se le pone la marca del estado de cuenta, sin crear otra ni mover saldos
+          const existingX = await DB.get("transactions", r.xferChoice);
+          if (existingX && !existingX.importKey) {
+            existingX.importKey = r.importKey;
+            existingX.importBatch = batch;
+            await DB.put("transactions", existingX);
+            idByRow[r.i] = existingX.id;
+            linked++;
+            continue;
+          }
         }
         if (typeof r.dupChoice === "number" && !r.transfer && !r.refund) {
           // Es el gasto que ya registraste: se le pone la marca del estado de cuenta, sin crear otro ni mover saldos
