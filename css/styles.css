@@ -1577,3 +1577,14 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
 .imp-pick-amt { font-weight: 700; font-size: 15px; white-space: nowrap; }
 .imp-picker .imp-pick-search { min-height: 48px; padding: 0 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--fill); color: var(--text); font-size: 16px; }
 .imp-picker .imp-pick-search:focus { outline: none; border-color: var(--accent); }
+
+/* Computadora (ratón): la barra de abajo siempre visible; ocultarla al bajar es solo para el dedo en el teléfono */
+@media (hover: hover) and (pointer: fine) {
+  body.nav-hidden .bottom-nav { transform: none; opacity: 1; pointer-events: auto; }
+  body.nav-hidden .fab { transform: none; opacity: 1; pointer-events: auto; }
+}
+/* Pantalla ancha: la barra y el botón + se alinean con la columna de contenido (560 px) */
+@media (min-width: 700px) {
+  .bottom-nav { left: calc(50% - 280px); right: calc(50% - 280px); }
+  .fab { right: calc(50% - 280px + 8px); }
+}
