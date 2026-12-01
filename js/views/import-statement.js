@@ -527,51 +527,61 @@ async function renderImportStatement(root, params) {
       renderReviewKeepScroll();
     });
 
-    // Posible duplicado: no se decide nada solo. Abres "Revisar", ves el/los gastos parecidos y tú eliges
+    // Posible duplicado: una tira compacta; la abres para ver el gasto parecido y tú decides (nada se une solo)
     let dupPanel = null;
     const linkedId = typeof row.dupChoice === "number" ? row.dupChoice : null;
     if (row.dup && row.dup.candidates && !row.transfer && !row.refund) {
-      const toggle = el("button", { type: "button", class: `imp-share${row.dupOpen ? " on" : ""}` }, row.dupOpen ? "Ocultar" : linkedId ? "Revisar relación" : "Revisar parecido");
-      toggle.addEventListener("click", (e) => { e.preventDefault(); row.dupOpen = !row.dupOpen; renderReviewKeepScroll(); });
+      const cands = row.dup.candidates;
+      const linkedTx = linkedId ? cands.find((c) => c.id === linkedId) : null;
+      const first = linkedTx || cands[0];
+      const when = (t) => `${t.merchant || "Sin nombre"} · ${DateUtil.formatShort(t.date)}`;
+      const linkIco = () => { const i = el("span", { class: "imp-dup-ico", "aria-hidden": "true" }); i.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 007 0l3-3a5 5 0 00-7-7l-1 1"/><path d="M14 11a5 5 0 00-7 0l-3 3a5 5 0 007 7l1-1"/></svg>'; return i; };
+      const set = (choice) => { row.dupChoice = choice; row.dupOpen = false; if (typeof choice === "number") { row.selected = true; for (const o of state.rows) if (o !== row && o.dupChoice === choice) o.dupChoice = null; } renderReviewKeepScroll(); };
       const kids = [];
-      if (row.dupOpen) {
-        for (const sim of row.dup.candidates) {
-          const simCat = sim.categoryId ? expenseCategories.find((c) => c.id === sim.categoryId) : null;
-          const people = sim.split && sim.split.participants ? sim.split.participants.length : 0;
-          const lines = [
-            [simCat ? categoryLabel(simCat) : "Sin categoría", people ? `Compartido con ${people}` : "", sim.source === "recurring" || sim.isRecurring ? "Domiciliado" : ""].filter(Boolean).join(" · "),
-            sim.note ? `“${sim.note}”` : "",
-          ].filter(Boolean);
-          const isThis = linkedId === sim.id;
-          const b = el("button", { type: "button", class: `imp-share${isThis ? " on" : ""}` }, isThis ? "✓ Relacionado" : "Relacionar con este");
-          b.addEventListener("click", (e) => {
-            e.preventDefault();
-            if (isThis) row.dupChoice = null;
-            else {
-              row.dupChoice = sim.id;
-              row.selected = true;
-              for (const o of state.rows) if (o !== row && o.dupChoice === sim.id) o.dupChoice = null; // un gasto tuyo solo se une a un movimiento
+      if (linkedTx) {
+        const undo = el("button", { type: "button", class: "imp-dup-undo" }, "Deshacer");
+        undo.addEventListener("click", (e) => { e.preventDefault(); set(null); });
+        kids.push(el("div", { class: "imp-dup-strip ok" }, [linkIco(), el("span", { class: "imp-dup-txt" }, `Unido a ${when(linkedTx)}`), undo]));
+        kids.push(el("div", { class: "field-hint" }, "No se crea otro gasto. Conserva tu categoría, comentario y reparto."));
+      } else if (row.dupChoice === "other" && !row.dupOpen) {
+        const change = el("button", { type: "button", class: "imp-dup-undo" }, "Cambiar");
+        change.addEventListener("click", (e) => { e.preventDefault(); set(null); row.dupOpen = true; renderReviewKeepScroll(); });
+        kids.push(el("div", { class: "imp-dup-strip neutral" }, [el("span", { class: "imp-dup-txt" }, "Se importa como gasto nuevo"), change]));
+      } else {
+        const label = cands.length === 1 ? `Parecido a ${when(first)}` : `${cands.length} gastos parecidos`;
+        const strip = el("button", { type: "button", class: "imp-dup-strip warn", "aria-expanded": row.dupOpen ? "true" : "false" }, [
+          linkIco(),
+          el("span", { class: "imp-dup-txt" }, label),
+          el("span", { class: "imp-dup-chev", "aria-hidden": "true" }, row.dupOpen ? "▴" : "▾"),
+        ]);
+        strip.addEventListener("click", (e) => { e.preventDefault(); row.dupOpen = !row.dupOpen; renderReviewKeepScroll(); });
+        kids.push(strip);
+        if (row.dupOpen) {
+          for (const sim of cands) {
+            const simCat = sim.categoryId ? expenseCategories.find((c) => c.id === sim.categoryId) : null;
+            const people = sim.split && sim.split.participants ? sim.split.participants.length : 0;
+            const meta = [simCat ? categoryLabel(simCat) : "Sin categoría", DateUtil.formatShort(sim.date), Money.format(sim.amountCents), people ? `Compartido con ${people}` : "", sim.source === "recurring" || sim.isRecurring ? "Domiciliado" : ""].filter(Boolean).join(" · ");
+            const same = el("button", { type: "button", class: "imp-dup-btn primary" }, "Es el mismo");
+            same.addEventListener("click", (e) => { e.preventDefault(); set(sim.id); });
+            const btns = [same];
+            if (cands.length === 1) {
+              const other = el("button", { type: "button", class: "imp-dup-btn" }, "Es otro gasto");
+              other.addEventListener("click", (e) => { e.preventDefault(); set("other"); });
+              btns.push(other);
             }
-            renderReviewKeepScroll();
-          });
-          kids.push(el("div", { class: "imp-dup-item" }, [
-            el("div", { class: "imp-dup-main" }, `${sim.merchant || "Sin nombre"} · ${DateUtil.formatShort(sim.date)} · ${Money.format(sim.amountCents)}`),
-            ...lines.map((l) => el("div", { class: "field-hint" }, l)),
-            el("div", { class: "imp-dup-btns" }, [b]),
-          ]));
+            kids.push(el("div", { class: "imp-dup-card" }, [
+              el("div", {}, [el("div", { class: "imp-dup-main" }, sim.merchant || "Sin nombre"), el("div", { class: "field-hint" }, meta), ...(sim.note ? [el("div", { class: "field-hint" }, `“${sim.note}”`)] : [])]),
+              el("div", { class: "imp-dup-btns" }, btns),
+            ]));
+          }
+          if (cands.length > 1) {
+            const other = el("button", { type: "button", class: "imp-dup-btn" }, "Es otro gasto");
+            other.addEventListener("click", (e) => { e.preventDefault(); set("other"); });
+            kids.push(el("div", { class: "imp-dup-btns" }, [other]));
+          }
         }
-        const other = el("button", { type: "button", class: `imp-share${row.dupChoice === "other" ? " on" : ""}` }, row.dupChoice === "other" ? "✓ No se relaciona" : "No se relaciona");
-        other.addEventListener("click", (e) => { e.preventDefault(); row.dupChoice = row.dupChoice === "other" ? null : "other"; renderReviewKeepScroll(); });
-        kids.push(el("div", { class: "imp-dup-btns" }, [other]));
-        kids.push(el("div", { class: "field-hint" }, linkedId
-          ? "No se crea otro gasto: este movimiento se une al que elegiste (conserva tu categoría, comentario y reparto)."
-          : row.dupChoice === "other" ? "Se importará como un gasto nuevo." : "Si no lo relacionas ni marcas el movimiento, no pasa nada."));
       }
-      dupPanel = el("div", { class: "imp-dup" }, [
-        el("div", { class: "imp-dup-t" }, `Ya tienes ${row.dup.candidates.length === 1 ? "1 gasto parecido" : row.dup.candidates.length + " gastos parecidos"}`),
-        el("div", { class: "imp-dup-btns" }, [toggle]),
-        ...kids,
-      ]);
+      dupPanel = el("div", { class: "imp-dup" }, kids);
     }
 
     const tags = row.cardPayment ? [] : [transferBtn, ...(row.transfer || !row.refund ? [] : [reimburseBtn]), ...(row.transfer ? [] : [shareBtn])];
@@ -580,7 +590,6 @@ async function renderImportStatement(root, params) {
     if (row.refund && row.reimburse) tags.push(el("span", { class: "imp-tag ok" }, "Reembolso · no es ingreso"));
     if (row.cardPayment) tags.push(el("span", { class: "imp-tag" }, "Pago de tarjeta · no es gasto"));
     else if (row.transfer) tags.push(el("span", { class: "imp-tag" }, "Entre mis cuentas · no es gasto"));
-    if (row.dup) tags.push(el("span", { class: `imp-tag ${linkedId ? "ok" : "warn"}` }, linkedId ? "Se une a tu registro" : row.dup.label));
 
     // Tarjeta destino del pago (solo transferencias)
     const destList = row.cardPayment ? creditAccounts : otherAccounts;

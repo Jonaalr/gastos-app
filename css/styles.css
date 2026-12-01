@@ -1528,3 +1528,22 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
 .imp-row.off .imp-main:has(.imp-dup) { opacity: 1; }
 .imp-row.off .imp-main:has(.imp-dup) > :not(.imp-dup):not(.imp-sub) { opacity: 0.45; }
 .imp-dup-item { padding-top: 6px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 3px; }
+
+/* Importar: tira compacta de gasto parecido (opción A) */
+.imp-dup { margin: 8px 0 4px; padding: 0; background: none; border: 0; display: flex; flex-direction: column; gap: 8px; }
+.imp-dup-strip { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 12px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.imp-dup-strip.warn { background: rgba(224, 164, 58, 0.16); color: #b9770e; }
+.imp-dup-strip.ok { background: rgba(92, 203, 108, 0.16); color: #1f8a35; cursor: default; }
+.imp-dup-strip.neutral { background: var(--fill); color: var(--text-dim); cursor: default; }
+@media (prefers-color-scheme: dark) { .imp-dup-strip.warn { color: #f0b84f; } .imp-dup-strip.ok { color: #7fe08d; } }
+:root[data-theme="dark"] .imp-dup-strip.warn { color: #f0b84f; }
+:root[data-theme="dark"] .imp-dup-strip.ok { color: #7fe08d; }
+:root[data-theme="light"] .imp-dup-strip.warn { color: #b9770e; }
+:root[data-theme="light"] .imp-dup-strip.ok { color: #1f8a35; }
+.imp-dup-txt { flex: 1; min-width: 0; word-break: break-word; }
+.imp-dup-chev { font-size: 18px; line-height: 1; }
+.imp-dup-undo { all: unset; cursor: pointer; min-height: 44px; display: flex; align-items: center; font-size: 14px; font-weight: 700; text-decoration: underline; }
+.imp-dup-card { background: var(--fill); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 12px; border: 0; }
+.imp-dup-btns { display: flex; gap: 8px; margin: 0; }
+.imp-dup-btn { all: unset; box-sizing: border-box; flex: 1; min-height: 44px; border-radius: 12px; background: var(--border); color: var(--text); font-size: 14px; font-weight: 600; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.imp-dup-btn.primary { background: var(--accent); color: #fff; font-weight: 700; }
