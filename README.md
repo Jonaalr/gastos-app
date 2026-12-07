@@ -32,3 +32,9 @@ python3 -m http.server 8000
 ```
 
 y abre `http://localhost:8000`.
+
+## Pruebas y revisión
+
+- `node tests/run.js` — pruebas automáticas (reglas de importación, lector de BBVA, archivos cargados y caché sin conexión). No necesita instalar nada.
+- `bash scripts/lint.sh` — busca nombres usados pero no definidos (el error típico al mover código entre archivos). Necesita `eslint@9` y `globals` (`NODE_PATH` apuntando a su `node_modules`).
+- Importación de estados de cuenta: `js/views/import-statement.js` (pantalla) + `js/views/import/` (`rules.js` reglas puras, `save.js` guardado, `sheets.js` hojas de ayuda, `pdf.js` lectura del PDF).

@@ -6,64 +6,6 @@
  * Los movimientos importados son historial: NO modifican el saldo de la cuenta.
  */
 
-let pdfjsPromise = null;
-
-/** Carga pdf.js solo cuando se necesita (pesa ~1.8 MB y no hace falta para abrir la app) */
-function loadPdfJs() {
-  if (!pdfjsPromise) {
-    const base = new URL("vendor/pdfjs/", document.baseURI).href;
-    pdfjsPromise = import(base + "pdf.min.js").then((mod) => {
-      mod.GlobalWorkerOptions.workerSrc = base + "pdf.worker.min.js";
-      return mod;
-    });
-    pdfjsPromise.catch(() => { pdfjsPromise = null; });
-  }
-  return pdfjsPromise;
-}
-
-function askPdfPassword(wasWrong) {
-  return new Promise((resolve) => {
-    const backdrop = el("div", { class: "sheet-backdrop" });
-    const sheet = el("div", { class: "sheet" });
-    backdrop.appendChild(sheet);
-    document.body.appendChild(backdrop);
-    sheet.innerHTML = `
-      <div class="sheet-header"><h2>PDF protegido</h2></div>
-      <div class="form-group">
-        <label>${wasWrong ? "Contraseña incorrecta, intenta de nuevo" : "Escribe la contraseña del estado de cuenta"}</label>
-        <input type="password" id="f-pdfpass" autocomplete="off">
-      </div>
-      <div class="btn-row">
-        <button class="btn btn-secondary" id="f-pdfcancel">Cancelar</button>
-        <button class="btn" id="f-pdfok">Abrir</button>
-      </div>`;
-    const done = (value) => { backdrop.remove(); resolve(value); };
-    sheet.querySelector("#f-pdfok").addEventListener("click", () => done(sheet.querySelector("#f-pdfpass").value));
-    sheet.querySelector("#f-pdfcancel").addEventListener("click", () => done(null));
-    setTimeout(() => sheet.querySelector("#f-pdfpass").focus(), 50);
-  });
-}
-
-async function readPdfLines(file) {
-  const pdfjs = await loadPdfJs();
-  const data = new Uint8Array(await file.arrayBuffer());
-  const task = pdfjs.getDocument({ data, verbosity: 0 });
-  task.onPassword = async (updatePassword, reason) => {
-    const password = await askPdfPassword(reason === 2);
-    if (password === null) task.destroy();
-    else updatePassword(password);
-  };
-  const doc = await task.promise;
-  try {
-    return await PdfLines.extractLines(doc);
-  } finally {
-    try { await task.destroy(); } catch (e) { /* liberar memoria; si falla no importa */ }
-  }
-}
-
-function categoryOptions(categories) {
-  return categories.map((c) => ({ id: c.id, label: `${c.icon || ""} ${c.name}`.trim() }));
-}
 
 async function renderImportStatement(root, params) {
   Router.guard = null;
@@ -105,7 +47,6 @@ async function renderImportStatement(root, params) {
     return (sameBank || creditAccounts[0] || {}).id || null;
   };
   // Descripciones tan genéricas que sirven para cualquier persona ("Pago cuenta de tercero"): no se recuerda a qué cuenta fueron
-  const isGenericTransferKey = (key) => /^(pago cuenta de tercero|pago cuenta tercero|transferencia|transferencias|interbancaria|transferencia interbancaria|spei enviado|spei recibido|spei|pago|abono|cargo|deposito|retiro)$/.test(String(key || "").trim());
   let catOptions = categoryOptions(expenseCategories);
   const incomeCategories = categories.filter((c) => c.kind === "income");
   let incomeCatOptions = categoryOptions(incomeCategories);
@@ -267,33 +208,7 @@ async function renderImportStatement(root, params) {
         let dup = null;
         if (importedKeys.has(importKey)) dup = { label: "Ya importado" };
         else if (m.kind === "charge") {
-          // Mismo monto cerca de la fecha; para domiciliados (cargos que se repiten) se acepta hasta 20 días de diferencia si el nombre se parece
-          const tokens = (x) => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
-          const sameName = (a, b) => { const x = tokens(a), y = tokens(b); return x.length && y.length && x[0] === y[0] && (x.length < 2 || y.length < 2 || x[1] === y[1]); };
-          const isDom = (t) => t.isRecurring || t.source === "recurring" || t.source === "domiciliado" || !!t.cycleId;
-          const candidates = manualTx
-            .filter((t) => {
-              const days = Math.abs(DateUtil.daysBetween(t.date, m.date));
-              const named = sameName(t.merchant, m.description) || sameName(t.merchant, m.rawDescription);
-              // Domiciliado: el monto puede haber cambiado un poco (hasta 25%) respecto a lo que registraste
-              if (isDom(t) && named && days <= 20 && Math.abs(t.amountCents - m.amountCents) <= t.amountCents * 0.25) return true;
-              return t.amountCents === m.amountCents && days <= 3;
-            })
-            .sort((x, y) => Math.abs(DateUtil.daysBetween(x.date, m.date)) - Math.abs(DateUtil.daysBetween(y.date, m.date)));
-          // Compra a meses ("09 DE 12 ..."): también se busca la cuota que registraste con "Registrar cuota" o a mano, aunque la fecha difiera
-          const cm = /(\d{1,2})\s+DE\s+(\d{1,2})\s+/i.exec(String(m.rawDescription || ""));
-          if (cm) {
-            const n = parseInt(cm[1], 10);
-            const have = new Set(candidates.map((c) => c.id));
-            allTx.filter((t) => t.type === "expense" && !t.importKey && !have.has(t.id) && (sameName(t.merchant, m.description) || sameName(t.merchant, m.rawDescription)))
-              .filter((t) => {
-                const days = Math.abs(DateUtil.daysBetween(t.date, m.date));
-                const noteN = /cuota\s*(\d{1,2})/i.exec(t.note || "");
-                if (noteN && parseInt(noteN[1], 10) === n) return days <= 120;
-                return t.amountCents === m.amountCents && days <= 45;
-              })
-              .forEach((t) => candidates.push(t));
-          }
+          const candidates = findDupCandidates(m, manualTx, allTx);
           if (candidates.length) dup = { label: `Parecido a uno que ya registraste (${DateUtil.formatShort(candidates[0].date)})`, candidates };
         }
 
@@ -310,8 +225,8 @@ async function renderImportStatement(root, params) {
           m,
           importKey,
           dup,
-          msiKey: (() => { const raw = String(m.rawDescription || ""); if (m.kind !== "charge" || !/\bA\s+\d{1,2}\s+MESES\b/i.test(raw)) return null; return StatementImporters.merchantKey(raw.split(";")[0].replace(/\s+A\s+\d{1,2}\s+MESES.*$/i, "")) || null; })(),
-          cuota: (() => { const c = /(\d{1,2})\s+DE\s+(\d{1,2})\s+/i.exec(String(m.rawDescription || "")); return c && m.kind === "charge" ? { n: parseInt(c[1], 10), total: parseInt(c[2], 10) } : null; })(),
+          msiKey: msiPurchaseKey(m),
+          cuota: parseCuota(m),
           already: importedKeys.has(importKey), // este mismo movimiento ya se importó antes
           selected: false, // al abrir, nada seleccionado: marcas solo los que quieras importar
           refund,
@@ -341,15 +256,6 @@ async function renderImportStatement(root, params) {
     state.updateCard = false; // siempre desmarcada: la decides tú
   }
 
-  function cardChangeList(account, info) {
-    const changes = [];
-    if (info.limitCents && info.limitCents !== account.creditLimitCents) changes.push(`límite ${Money.format(info.limitCents)}`);
-    const cutDay = info.cutDate ? DateUtil.parseISO(info.cutDate).getDate() : null;
-    const dueDay = info.dueDate ? DateUtil.parseISO(info.dueDate).getDate() : null;
-    if (cutDay && cutDay !== account.cutDay) changes.push(`corte día ${cutDay}`);
-    if (dueDay && dueDay !== account.dueDay) changes.push(`pago límite día ${dueDay}`);
-    return changes;
-  }
 
   // ---------- Borrador: el avance se guarda en este dispositivo para retomarlo si se recarga la página ----------
   const DRAFT_KEY = "gastos.importDraft.v1";
@@ -715,95 +621,9 @@ async function renderImportStatement(root, params) {
     return (hits.find((a) => a.type !== "credit") || hits[0] || {}).id || null;
   }
 
-  /** Reparto de un gasto compartido: [tu parte, parte de cada persona…]. Partes iguales o montos que tú pones */
-  function shareParts(row) {
-    const ids = row.shareIds || [];
-    const total = row.m.amountCents;
-    if (!ids.length) return null;
-    if (row.shareMode === "custom") {
-      const eq = splitEvenly(total, ids.length + 1);
-      const amounts = ids.map((id, i) => {
-        const v = (row.shareAmounts || {})[id];
-        return Number.isInteger(v) && v >= 0 ? v : eq[i + 1];
-      });
-      return [total - amounts.reduce((a, b) => a + b, 0), ...amounts];
-    }
-    return splitEvenly(total, ids.length + 1);
-  }
 
-  /** Hoja para elegir el tipo del movimiento (ingreso, reembolso, pago de préstamo, entre mis cuentas…) */
-  function openTypeSheet(title, options, current, onPick) {
-    const backdrop = el("div", { class: "sheet-backdrop" });
-    const sheet = el("div", { class: "sheet imp-cep-sheet" });
-    backdrop.appendChild(sheet);
-    document.body.appendChild(backdrop);
-    const close = () => backdrop.remove();
-    backdrop.addEventListener("pointerdown", (e) => { if (e.target === backdrop) close(); });
-    const closeBtn = el("button", { type: "button", class: "link-btn" }, "Cerrar");
-    closeBtn.addEventListener("click", close);
-    const items = options.map(([key, label, desc]) => {
-      const b = el("button", { type: "button", class: `imp-pick-sheet-item${key === current ? " on" : ""}` }, [
-        el("span", { class: "imp-pick-radio", "aria-hidden": "true" }),
-        el("span", { class: "imp-pick-label" }, [el("div", { class: "imp-dup-main" }, label), el("div", { class: "field-hint" }, desc)]),
-      ]);
-      b.addEventListener("click", () => { close(); onPick(key); });
-      return b;
-    });
-    sheet.append(el("div", { class: "sheet-header" }, [el("h2", {}, title), closeBtn]), el("div", { class: "imp-pick-sheet-list", style: "margin-top:8px;" }, items));
-  }
 
-  /** Copia un texto al portapapeles (con respaldo para navegadores que no dejan usar la API) */
-  async function copyText(text) {
-    try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* respaldo */ }
-    try {
-      const ta = el("textarea", { style: "position:fixed;opacity:0;" });
-      ta.value = text;
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand("copy");
-      ta.remove();
-      return ok;
-    } catch (e) { return false; }
-  }
 
-  /** Hoja con los datos para buscar el CEP en Banxico: tocas un dato y se copia */
-  function openCepSheet(cep) {
-    const backdrop = el("div", { class: "sheet-backdrop" });
-    const sheet = el("div", { class: "sheet imp-cep-sheet" });
-    backdrop.appendChild(sheet);
-    document.body.appendChild(backdrop);
-    const close = () => backdrop.remove();
-    backdrop.addEventListener("pointerdown", (e) => { if (e.target === backdrop) close(); });
-    const closeBtn = el("button", { type: "button", class: "link-btn" }, "Cerrar");
-    closeBtn.addEventListener("click", close);
-    const fields = [
-      ["Fecha de la transferencia", cep.dateMx],
-      ["Clave de rastreo", cep.tracking],
-      ["Institución emisora", cep.issuer],
-      ["Institución receptora", cep.receiver],
-      ["Monto", cep.amount],
-      [cep.incoming ? "Cuenta de quien envió (CLABE)" : "Cuenta beneficiaria (CLABE)", cep.otherClabe],
-    ].filter(([, v]) => v);
-    const rows = fields.map(([label, value]) => {
-      const b = el("button", { type: "button", class: "imp-cep-row" }, [
-        el("span", { class: "imp-cep-label" }, label),
-        el("span", { class: "imp-cep-value" }, value),
-        el("span", { class: "imp-cep-copy" }, "Copiar"),
-      ]);
-      b.addEventListener("click", async () => {
-        const ok = await copyText(value);
-        toast(ok ? `Copiado: ${label}` : "No pude copiar; mantén presionado el dato para copiarlo", ok ? "success" : "error");
-      });
-      return b;
-    });
-    const open = el("a", { class: "btn", href: "https://www.banxico.org.mx/cep/", target: "_blank", rel: "noopener noreferrer", style: "display:block;text-align:center;text-decoration:none;margin-top:10px;" }, "Abrir página del CEP");
-    sheet.append(
-      el("div", { class: "sheet-header" }, [el("h2", {}, "Ver quién fue (CEP)"), closeBtn]),
-      el("div", { class: "field-hint", style: "margin-bottom:8px;" }, "Toca cada dato para copiarlo y pégalo en la página de Banxico. Ahí verás quién envió o recibió el dinero."),
-      ...rows,
-      open
-    );
-  }
 
   /** Transferencias que ya tienes con el mismo monto cerca de la fecha (para unirlas en vez de duplicarlas) */
   function xferCandidates(row) {
@@ -1369,131 +1189,8 @@ async function renderImportStatement(root, params) {
     if (go) go.disabled = chosen.length === 0;
   }
 
-  // ---------- Guardar ----------
-  /** Abono de una persona: cobro + reembolso. Ya está en el saldo (viene del estado de cuenta). */
-  async function saveImportedReimbursement(r, batch, now) {
-    let personId = r.personId;
-    if (!personId) personId = await DB.add("people", { name: r.newPersonName.trim(), createdAt: now });
-    const person = await DB.get("people", personId);
-    const note = [r.comment && r.comment.trim(), r.m.rawDescription.replace(/\s+/g, " ")].filter(Boolean).join(" · ");
-    const colId = await DB.add("collections", {
-      personId,
-      amountCents: r.m.amountCents,
-      method: "transfer",
-      date: r.m.date,
-      note,
-      accountId: state.accountId,
-      cycleId: null,
-      createdAt: now,
-    });
-    const txId = await saveTransactionWithBalances({
-      type: "income",
-      amountCents: r.m.amountCents,
-      accountId: state.accountId,
-      toAccountId: null,
-      categoryId: null,
-      merchant: `Reembolso · ${person ? person.name : "Persona"}`,
-      note,
-      date: r.m.date,
-      isRecurring: false,
-      recurringDay: null,
-      attachment: null,
-      source: "reembolso",
-      reimbursement: true,
-      collectionId: colId,
-      pendingSplit: false,
-      importKey: r.importKey,
-      importBatch: batch,
-      balanceApplied: false,
-      createdAt: now,
-    });
-    const saved = await DB.get("collections", colId);
-    saved.reimbursementTxId = txId;
-    await DB.put("collections", saved);
-  }
 
-  /** Pago de un préstamo (te pagaron) o abono a una deuda: une el movimiento a un pago que ya existe o lo registra */
-  async function saveImportedLoanOrDebtPayment(r, batch, now) {
-    const income = !!r.refund;
-    const key = income ? "loans" : "debts";
-    const list = await DB.getMeta(key, []);
-    const target = list.find((x) => String(x.id) === String(r.payId));
-    const name = target ? target.name : income ? "préstamo" : "deuda";
-    const note = [r.comment && r.comment.trim(), r.m.rawDescription.replace(/\s+/g, " ")].filter(Boolean).join(" · ");
-    const existingPay = target && r.payMode === "existing" ? (target.payments || []).find((p) => p.id === r.payExistingId) : null;
 
-    // Abono a una deuda ya reflejado como gasto: ese gasto es el movimiento
-    if (!income && existingPay && existingPay.transactionId) {
-      const tx = await DB.get("transactions", existingPay.transactionId);
-      if (tx && !tx.importKey) {
-        tx.importKey = r.importKey;
-        tx.importBatch = batch;
-        tx.note = [tx.note, ...[r.m.rawDescription.replace(/\s+/g, " ")].filter((x) => !(tx.note || "").includes(x))].filter(Boolean).join(" · ");
-        await DB.put("transactions", tx);
-        existingPay.importKey = r.importKey;
-        await DB.setMeta(key, list);
-        return;
-      }
-    }
-    const txId = await DB.add("transactions", {
-      type: income ? "income" : "expense",
-      amountCents: r.m.amountCents,
-      accountId: state.accountId,
-      toAccountId: null,
-      categoryId: null,
-      merchant: income ? `Pago de préstamo · ${name}` : `Abono: ${name}`,
-      note: note || (income ? "Pago de préstamo" : "Abono a deuda"),
-      date: r.m.date,
-      isRecurring: false,
-      recurringDay: null,
-      attachment: null,
-      split: null,
-      source: income ? "prestamo" : "debt",
-      reimbursement: income, // lo que te pagan de un préstamo no es ingreso
-      pendingSplit: false,
-      importKey: r.importKey,
-      importBatch: batch,
-      balanceApplied: false, // el saldo del banco ya lo incluye
-      createdAt: now,
-    });
-    if (target) {
-      if (existingPay) {
-        existingPay.importKey = r.importKey;
-        if (!income) existingPay.transactionId = txId;
-      } else {
-        target.payments = [...(target.payments || []), income
-          ? { id: uid(), date: r.m.date, amountCents: r.m.amountCents, accountId: state.accountId, importKey: r.importKey }
-          : { id: uid(), date: r.m.date, amountCents: r.m.amountCents, note, accountId: state.accountId, transactionId: txId, importKey: r.importKey }];
-      }
-      await DB.setMeta(key, list);
-    }
-  }
-
-  /** Reembolso (o cargo eliminado) de un gasto: se liga a ese gasto y no cuenta como ingreso */
-  async function saveImportedRefundOfExpense(r, targetId, batch, now) {
-    const target = await DB.get("transactions", targetId);
-    await DB.add("transactions", {
-      type: "income",
-      amountCents: r.m.amountCents,
-      accountId: state.accountId,
-      toAccountId: null,
-      categoryId: null,
-      merchant: `Reembolso · ${target ? target.merchant || "gasto" : "gasto"}`,
-      note: [r.comment && r.comment.trim(), r.m.rawDescription.replace(/\s+/g, " ")].filter(Boolean).join(" · "),
-      date: r.m.date,
-      isRecurring: false,
-      recurringDay: null,
-      attachment: null,
-      source: "reembolso",
-      reimbursement: true,
-      reimbursesTxId: targetId,
-      pendingSplit: false,
-      importKey: r.importKey,
-      importBatch: batch,
-      balanceApplied: false,
-      createdAt: now,
-    });
-  }
 
   async function doImport() {
     const go = reviewBox.querySelector("#imp-go");
@@ -1551,14 +1248,14 @@ async function renderImportStatement(root, params) {
       for (const r of chosen) {
         if (cuotaCounted(r)) { skipNow.push(r.importKey); continue; } // ya contada en la compra completa: no crea otro gasto
         if (r.payLink && !r.transfer && !r.reimburse) {
-          await saveImportedLoanOrDebtPayment(r, batch, now);
+          await saveImportedLoanOrDebtPayment(state.accountId, r, batch, now);
           const mk0 = DateUtil.monthKey(r.m.date);
           monthCount[mk0] = (monthCount[mk0] || 0) + 1;
           continue;
         }
         if (r.reimburse && r.refund) {
           if (r.reimburseKind === "expense") refundsOfExpenses.push(r);
-          else await saveImportedReimbursement(r, batch, now);
+          else await saveImportedReimbursement(state.accountId, r, batch, now);
           continue;
         }
         if (r.transfer && typeof r.xferChoice === "number") {
@@ -1654,7 +1351,7 @@ async function renderImportStatement(root, params) {
       for (const r of refundsOfExpenses) {
         const [kindKey, rawId] = r.reimbTarget.split(":");
         const targetId = kindKey === "r" ? idByRow[Number(rawId)] : Number(rawId);
-        if (targetId) await saveImportedRefundOfExpense(r, targetId, batch, now);
+        if (targetId) await saveImportedRefundOfExpense(state.accountId, r, targetId, batch, now);
       }
 
       // Recordar la categoría elegida para cada comercio (para los próximos estados de cuenta)
