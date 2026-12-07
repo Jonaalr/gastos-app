@@ -449,6 +449,12 @@ async function renderImportStatement(root, params) {
     const nAlready = state.rows.filter((r) => r.already).length;
     if (nAlready) {
       const all = nAlready === state.rows.length;
+      // ¿Cuándo y desde qué estado entraron? (para que puedas comprobar que sí es el mismo)
+      const keyed = new Set(state.rows.filter((r) => r.already).map((r) => r.importKey));
+      const prev = allTx.filter((t) => keyed.has(t.importKey));
+      const batches = [...new Set(prev.map((t) => t.importBatch).filter(Boolean))];
+      const dates = prev.map((t) => (t.createdAt || "").slice(0, 10)).filter(Boolean).sort();
+      const origin = `Entraron${dates.length ? ` el ${DateUtil.formatShort(dates[0])}` : ""}${batches.length ? ` desde el estado ${batches.map((b) => b.replace(/^.*-(\d{4}-\d{2}-\d{2}|s\/f)$/, "corte $1")).join(", ")}` : " (sin marca de estado de cuenta)"}.`;
       const box = el("div", { class: "card imp-already" }, [
         el("div", { style: "font-weight:700;margin-bottom:4px;" }, all ? "Este estado de cuenta ya lo importaste" : `${nAlready} de ${state.rows.length} movimientos ya los importaste`),
         el("div", { class: "field-hint" }, state.allowRe
@@ -456,6 +462,7 @@ async function renderImportStatement(root, params) {
           : all
             ? "No hace falta importarlo otra vez: quedarían todos los cargos duplicados. Los movimientos están bloqueados."
             : "Esos quedaron bloqueados para no duplicarlos; solo se importarán los nuevos."),
+        el("div", { class: "field-hint", style: "margin-top:4px;" }, origin),
       ]);
       const toggle = el("button", { type: "button", class: "imp-dup-btn", style: "margin-top:8px;" }, state.allowRe ? "Volver a bloquear los ya importados" : "Importar de todos modos");
       toggle.addEventListener("click", () => { state.allowRe = !state.allowRe; if (!state.allowRe) state.rows.forEach((r) => { if (r.already) r.selected = false; }); renderReviewKeepScroll(); });

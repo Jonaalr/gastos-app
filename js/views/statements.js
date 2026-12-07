@@ -14,7 +14,7 @@ function parseStatementKey(key) {
 
 /** Un registro por estado importado, con su cuenta, rango de fechas y cuántos movimientos trajo */
 async function loadStatements() {
-  const txs = (await DB.getAll("transactions")).filter((t) => t.source === "import" && t.importBatch);
+  const txs = (await DB.getAll("transactions")).filter((t) => t.importBatch);
   const byKey = {};
   for (const t of txs) {
     const s = byKey[t.importBatch] || (byKey[t.importBatch] = {
