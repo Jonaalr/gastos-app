@@ -4,7 +4,7 @@
  * Los DATOS viven en IndexedDB, no aquí — este archivo solo cachea código.
  */
 
-const CACHE_NAME = "gastos-app-v244";
+const CACHE_NAME = "gastos-app-v245";
 const ASSETS = [
   "./",
   "./index.html",
@@ -47,6 +47,7 @@ const ASSETS = [
   "./js/views/import/rules.js",
   "./js/views/import/sheets.js",
   "./js/views/import/save.js",
+  "./js/views/import/row-panels.js",
   "./js/views/import-statement.js",
   "./js/views/receivables.js",
   "./vendor/pdfjs/pdf.min.js",

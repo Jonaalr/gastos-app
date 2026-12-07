@@ -36,5 +36,6 @@ y abre `http://localhost:8000`.
 ## Pruebas y revisión
 
 - `node tests/run.js` — pruebas automáticas (reglas de importación, lector de BBVA, archivos cargados y caché sin conexión). No necesita instalar nada.
+- `NODE_PATH=…/node_modules node tests/smoke.js` — dibuja los paneles de la revisión con un navegador simulado (necesita `jsdom`; se omite si no está).
 - `bash scripts/lint.sh` — busca nombres usados pero no definidos (el error típico al mover código entre archivos). Necesita `eslint@9` y `globals` (`NODE_PATH` apuntando a su `node_modules`).
-- Importación de estados de cuenta: `js/views/import-statement.js` (pantalla) + `js/views/import/` (`rules.js` reglas puras, `save.js` guardado, `sheets.js` hojas de ayuda, `pdf.js` lectura del PDF).
+- Importación de estados de cuenta: `js/views/import-statement.js` (pantalla) + `js/views/import/` (`rules.js` reglas puras, `save.js` guardado, `sheets.js` hojas de ayuda, `row-panels.js` paneles de cada movimiento, `pdf.js` lectura del PDF).
