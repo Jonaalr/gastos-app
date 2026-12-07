@@ -61,8 +61,8 @@
     const payM = first(new RegExp(`Pago para no generar intereses:?\\s*\\d*\\s*${MONEY}`, "i"));
     const minM = first(new RegExp(`Pago m[ií]nimo:\\s*\\d*\\s*${MONEY}`));
     const cardM = first(/N[uú]mero de tarjeta:\s*(\d{12,16})/);
-    const totalChargesM = first(new RegExp(`Total cargos\\s*\\+?\\s*${MONEY}`));
-    const totalPaymentsM = first(new RegExp(`Total abonos\\s*-?\\s*${MONEY}`));
+    const totalChargesM = first(new RegExp(`Total cargos\\s*\\+?\\s*${MONEY}`, "i"));
+    const totalPaymentsM = first(new RegExp(`Total abonos\\s*-?\\s*${MONEY}`, "i"));
 
     const info = {
       bank: "BBVA",
