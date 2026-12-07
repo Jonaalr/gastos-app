@@ -29,6 +29,8 @@ fi
 
 while IFS= read -r file; do
   [ -z "$file" ] && continue
+  # Código de terceros minificado (pdf.js): da falsos positivos y no contiene datos tuyos
+  case "$file" in vendor/*) continue ;; esac
   # Ignora archivos binarios (imágenes, PDF, etc.)
   if ! git show ":$file" 2>/dev/null | grep -Iq .; then continue; fi
 

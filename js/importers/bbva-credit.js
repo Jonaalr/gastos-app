@@ -3,7 +3,7 @@
  *
  * Renglón de movimiento:  "22-sep-2026   22-sep-2026   BMOVIL.PAGO TDC   - $1,095.34"
  * (fecha de operación, fecha de cargo, descripción, monto: + cargo, - abono)
- * Las compras de "10 DE 12 MERCADO PAGO ; Tarjeta Digital ***1611" son cargos normales de este periodo.
+ * Las compras de "10 DE 12 MERCADO PAGO ; Tarjeta Digital ***0000" son cargos normales de este periodo.
  *
  * Funciona en el navegador (window.BbvaCreditImporter) y en Node para pruebas.
  */
@@ -35,11 +35,11 @@
     return text.toLowerCase().replace(/(^|[^a-záéíóúñ])([a-záéíóúñ])/g, (m, p, c) => p + c.toUpperCase());
   }
 
-  /** "10 DE 12 MERCADO PAGO ; Tarjeta Digital ***1611" -> "Mercado Pago" */
+  /** "10 DE 12 MERCADO PAGO ; Tarjeta Digital ***0000" -> "Mercado Pago" */
   function cleanMerchant(raw) {
     let text = String(raw || "").replace(/\s+/g, " ").trim();
     text = text.replace(/^\d+\s+DE\s+\d+\s+/i, "");          // cuota "10 DE 12"
-    text = text.replace(/\s*;\s*Tarjeta Digital.*$/i, "");    // ; Tarjeta Digital ***1611
+    text = text.replace(/\s*;\s*Tarjeta Digital.*$/i, "");    // ; Tarjeta Digital ***0000
     return toTitleCase(text.trim() || String(raw || "").trim());
   }
 

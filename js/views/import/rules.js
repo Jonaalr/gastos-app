@@ -53,7 +53,7 @@ function parseCuota(m) {
   return c && m.kind === "charge" ? { n: parseInt(c[1], 10), total: parseInt(c[2], 10) } : null;
 }
 
-/** Cargo de la compra completa a meses ("WALMART SUPER 1 A 12 MESES S/I") -> clave del comercio, o null */
+/** Cargo de la compra completa a meses ("TIENDA EJEMPLO 1 A 12 MESES S/I") -> clave del comercio, o null */
 function msiPurchaseKey(m) {
   const raw = String(m.rawDescription || "");
   if (m.kind !== "charge" || !/\bA\s+\d{1,2}\s+MESES\b/i.test(raw)) return null;
