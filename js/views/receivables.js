@@ -49,6 +49,14 @@ async function syncDomCycles(transactions, collections, people) {
   let changed = cycles.length !== before;
 
   for (const tpl of templates) {
+    // Si cambiaste el día del cargo, los ciclos futuros (aún sin cobrar) se mueven al nuevo día
+    for (const c of cycles) {
+      if (c.txId !== tpl.id || c.chargeTxId || c.dueDate <= today) continue;
+      if (Number(c.dueDate.slice(8, 10)) === Number(tpl.recurringDay)) continue;
+      let nd = addMonthsISO(c.dueDate, 0, tpl.recurringDay);
+      if (nd <= today) nd = addMonthsISO(c.dueDate, 1, tpl.recurringDay); // el nuevo día ya pasó este mes: el siguiente cargo es el mes que viene
+      if (nd !== c.dueDate) { c.dueDate = nd; changed = true; }
+    }
     let mine = cycles.filter((c) => c.txId === tpl.id).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
     // Ciclos futuros que se crearon antes de tiempo: sobran si el anterior aún no lo pagan todos
     const openIdx = mine.findIndex((c) => !cycleLines(c, tpl, collections, people).every((l) => l.paidCents >= l.shareCents));
