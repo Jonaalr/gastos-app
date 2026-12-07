@@ -2,8 +2,6 @@
  * transactions.js — Listado completo de transacciones con filtro por mes.
  */
 
-let txFiltersOpen = false;
-
 async function renderTransactions(root, params) {
   const monthKey = params.get("month") || DateUtil.monthKey();
   const [allTx, categories, accounts] = await Promise.all([
@@ -55,7 +53,7 @@ async function renderTransactions(root, params) {
   };
   const goTo = (changes) => {
     const next = new URLSearchParams();
-    const values = { month: monthKey, q, cat: catF, acc: accF, from: fromF, to: toF, pend: pendF ? "1" : "", tipo: tipoF, ...changes };
+    const values = { month: monthKey, q, cat: catF, acc: accF, from: fromF, to: toF, todo: allTime ? "1" : "", pend: pendF ? "1" : "", tipo: tipoF, ...changes };
     const dropMonth = !!(values.q || values.from || values.to || values.todo || values.pend);
     for (const [k, v] of Object.entries(values)) if (v && !(k === "month" && dropMonth)) next.set(k, v);
     Router.navigate(`/transactions?${next.toString()}`);
@@ -69,23 +67,40 @@ async function renderTransactions(root, params) {
 
 
   // Barra de búsqueda y filtros
+  const pinfo = { monthKey, from: fromF, to: toF, todo: allTime };
+  const monthMode = !(q || ranged || allTime || pendF);
+  const openPeriod = () => openPeriodSheet(pinfo, (c) => goTo(c));
+  if (monthMode) {
+    // Mes visible con flechas; no avanza más allá del mes actual. Tocar el nombre abre Periodo
+    root.appendChild(renderMonthSwitcher(monthKey, (k) => goTo({ month: k }), { maxKey: DateUtil.monthKey(), onTitle: openPeriod }));
+  } else {
+    // Búsqueda, rango o historial completo: el periodo se muestra como texto, sin flechas
+    const canPick = ranged || allTime; // con búsqueda o "por repartir" siempre se ven todos los meses
+    const label = allTime ? "Todo el historial" : ranged ? periodLabelFor(pinfo) : "Todos los meses";
+    root.appendChild(
+      el("div", {
+        class: "card tx-period-text",
+        style: `padding:10px 12px;text-align:center;font-weight:700;${canPick ? "cursor:pointer;" : ""}`,
+        role: canPick ? "button" : null,
+        tabindex: canPick ? "0" : null,
+        onclick: canPick ? openPeriod : null,
+      }, canPick ? `${label} ▾` : label)
+    );
+  }
+
+  const activeFilters = (catF ? 1 : 0) + (accF ? 1 : 0) + (pendF || tipoF ? 1 : 0);
   const txFiltersNodes = () => {
-    const pinfo = { monthKey, from: fromF, to: toF, todo: allTime };
     const catObj = catF && catF !== "none" ? categories.find((c) => String(c.id) === catF) : null;
     const catName = catF === "none" ? "Sin categoría" : catObj ? catObj.name : "Categoría";
     const accObj = accF ? accMap[accF] : null;
-    const count = (ranged || allTime ? 1 : 0) + (catF ? 1 : 0) + (accF ? 1 : 0) + (pendF || tipoF ? 1 : 0);
-    return filtersPanel({
-      open: txFiltersOpen,
-      count,
-      onToggle: () => { txFiltersOpen = !txFiltersOpen; Router.render(); },
-      items: [
-        iconChip("calendar", `${periodLabelFor(pinfo)} ▾`, ranged || allTime, () => openPeriodSheet(pinfo, (c) => goTo(c))),
-        iconChip("tag", `${catName} ▾`, !!catF, () => openCategorySheet(categories, catF, (c) => goTo(c))),
-        iconChip("bank", `${accObj ? accObj.name : "Cuenta"} ▾`, !!accF, () => openAccountFilterSheet(accounts, accF, (c) => goTo(c))),
-        iconChip("filter", `${pendF ? "Por repartir" : TIPO_LABELS[tipoF] || "Tipo"} ▾`, pendF || !!tipoF, () => openTipoSheet()),
-      ],
-    });
+    return el("div", { class: "tx-chip-row" }, [
+      iconChip("tag", `${catName} ▾`, !!catF, () => openCategorySheet(categories, catF, (c) => goTo(c))),
+      iconChip("bank", `${accObj ? accObj.name : "Cuenta"} ▾`, !!accF, () => openAccountFilterSheet(accounts, accF, (c) => goTo(c))),
+      iconChip("filter", `${pendF ? "Por repartir" : TIPO_LABELS[tipoF] || "Tipo"} ▾`, pendF || !!tipoF, () => openTipoSheet()),
+      activeFilters
+        ? el("button", { class: "link-btn tx-clear", type: "button", onclick: () => goTo({ cat: "", acc: "", tipo: "", pend: "" }) }, "Limpiar")
+        : null,
+    ]);
   };
 
   const search = el("input", { type: "search", placeholder: "Buscar comercio, nota o categoría", value: q, style: "width:100%;margin-bottom:8px;" });
@@ -95,7 +110,7 @@ async function renderTransactions(root, params) {
   root.appendChild(
     el("div", { class: "card tx-search-card", style: "padding:12px;" }, [
       search,
-      el("div", { class: "tx-filters-center" }, txFiltersNodes()),
+      txFiltersNodes(),
       q ? el("div", { class: "muted", style: "font-size:12px;margin-top:6px;" }, `Buscando "${q}" en todos los meses`) : null,
     ])
   );
@@ -142,7 +157,7 @@ async function renderTransactions(root, params) {
   });
 }
 
-function renderMonthSwitcher(monthKey, onChange) {
+function renderMonthSwitcher(monthKey, onChange, { onTitle = null, maxKey = null } = {}) {
   const [y, m] = monthKey.split("-").map(Number);
   const rawLabel = new Date(y, m - 1, 1).toLocaleDateString("es-MX", { month: "long", year: "numeric" });
   const label = rawLabel.charAt(0).toUpperCase() + rawLabel.slice(1); // "mayo de 2026" -> "Mayo de 2026"
@@ -151,10 +166,13 @@ function renderMonthSwitcher(monthKey, onChange) {
   const prevKey = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}`;
   const nextKey = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}`;
 
+  const atMax = !!maxKey && monthKey >= maxKey; // sin tope (Presupuestos) siempre se puede avanzar
   return el("div", { class: "flex-between card", style: "padding:10px 12px;" }, [
     el("button", { class: "btn-sm btn-secondary btn", style: "width:auto;", onclick: () => onChange(prevKey) }, "‹"),
-    el("div", { style: "font-weight:700;" }, label),
-    el("button", { class: "btn-sm btn-secondary btn", style: "width:auto;", onclick: () => onChange(nextKey) }, "›"),
+    onTitle
+      ? el("div", { style: "font-weight:700;cursor:pointer;", role: "button", tabindex: "0", onclick: onTitle }, `${label} ▾`)
+      : el("div", { style: "font-weight:700;" }, label),
+    el("button", { class: "btn-sm btn-secondary btn", style: `width:auto;${atMax ? "opacity:0.35;" : ""}`, disabled: atMax ? "" : null, "aria-label": atMax ? "Mes siguiente (no disponible)" : null, onclick: () => onChange(nextKey) }, "›"),
   ]);
 }
 

@@ -1172,10 +1172,14 @@ input[type="date"] { position: relative; }
   background-size: 16px 16px; background-position: center; background-repeat: no-repeat;
 }
 
-/* Movimientos: buscador y botón Filtros centrados dentro de la tarjeta */
-.tx-search-card .tx-filters-center { display: flex; flex-direction: column; align-items: center; }
-.tx-search-card .tx-filters-center .filter-row { margin: 0; justify-content: center; }
-.tx-search-card .tx-filters-center .filter-row + .filter-row { margin-top: 8px; }
+/* Movimientos: chips de filtro en una sola fila; si no caben, se desliza en horizontal.
+   (No usa .section-chips para que chip-drag.js no confunda el deslizamiento con elegir una opción) */
+.tx-chip-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.tx-chip-row::-webkit-scrollbar { display: none; }
+.tx-chip-row .chip { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; margin: 0; white-space: nowrap; }
+.tx-chip-row .chip-icon { display: inline-flex; }
+.tx-chip-row .chip-icon svg { width: 14px; height: 14px; }
+.tx-chip-row .tx-clear { flex: 0 0 auto; white-space: nowrap; margin-left: 2px; padding: 8px 6px; }
 
 /* Filtros: al deslizar el dedo sobre una opción, se pinta (como un menú desplegable) */
 .section-chips .chip.drag-on { background: var(--accent); border-color: var(--accent); color: #fff; transition: background-color 0.08s, color 0.08s; }
