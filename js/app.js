@@ -320,9 +320,10 @@ async function promptFirstName() {
 // C2.5: una escritura rechazada porque los datos cambiaron o hay una restauración sin terminar se explica, no se pierde en silencio
 window.addEventListener("unhandledrejection", (ev) => {
   const e = ev && ev.reason;
-  if (!e || (e.code !== "stale" && e.code !== "locked" && e.code !== "missing")) return;
+  if (!e || (e.code !== "stale" && e.code !== "locked" && e.code !== "missing" && e.code !== "txchanged")) return;
   ev.preventDefault();
   if (e.code === "locked") toast("Hay una restauración sin terminar de comprobar: por seguridad no se guarda nada hasta resolverla. Abre Ajustes.", "error", 6000);
+  else if (e.code === "txchanged") toast("Este movimiento cambió en otra pestaña. No se guardó nada: ciérralo y vuelve a abrirlo.", "error", 7000);
   else if (e.code === "missing") toast("Ese registro ya no existe (se restauraron datos). No se guardó nada.", "error", 6000);
   else toast("Los datos cambiaron (se restauró un respaldo o se guardó en otra pestaña) y no se guardó nada. Sal de esta pantalla y vuelve a entrar para ver los datos actuales.", "error", 7000);
 });

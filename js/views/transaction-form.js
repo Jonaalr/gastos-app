@@ -706,16 +706,42 @@ async function openTransactionSheet({ existing = null, prefill = null, onSaved =
 }
 
 /**
- * Guarda la transacción y ajusta los saldos de cuentas afectadas.
- * Si es edición, primero revierte el efecto de la transacción anterior.
+ * Campos que deciden el efecto de un movimiento sobre los saldos. Se usan para comprobar, DENTRO de la transacción, que el movimiento
+ * guardado sigue siendo el mismo que se leyó antes de revertir su efecto (el resto de campos, como la nota, no importan).
+ */
+const BALANCE_FIELDS = ["type", "amountCents", "accountId", "toAccountId", "balanceApplied"];
+
+/**
+ * Ajustes de saldo que produce un movimiento (sign +1 = aplicarlo, -1 = revertirlo), como operaciones de DB.batch.
+ * Mismo criterio de siempre: los importados con balanceApplied === false no tocan el saldo; si la cuenta no existe se omite
+ * (en una transferencia, sin cuenta de origen tampoco se ajusta el destino).
+ */
+function balanceOps(tx, sign) {
+  if (tx.balanceApplied === false) return [];
+  if (tx.type === "expense") return [{ op: "adjust", accountId: tx.accountId, delta: -sign * tx.amountCents }];
+  if (tx.type === "income") return [{ op: "adjust", accountId: tx.accountId, delta: sign * tx.amountCents }];
+  if (tx.type === "transfer") {
+    const ops = [{ op: "adjust", accountId: tx.accountId, delta: -sign * tx.amountCents }];
+    if (tx.toAccountId) ops.push({ op: "adjust", accountId: tx.toAccountId, delta: sign * tx.amountCents, gate: tx.accountId });
+    return ops;
+  }
+  return [];
+}
+
+/**
+ * Guarda la transacción y ajusta los saldos de cuentas afectadas, TODO en una sola transacción de IndexedDB (DB.batch):
+ * o se guardan el movimiento y todos sus ajustes de saldo, o no se guarda nada. Los saldos se leen y se escriben dentro de esa misma
+ * transacción, así que dos pestañas no se pisan. Si es edición, se revierte el efecto de la transacción anterior en el mismo lote
+ * (y falla con code "txchanged" si ese movimiento ya cambió en otra pestaña).
  */
 async function saveTransactionWithBalances(record, previous) {
-  if (previous) {
-    await applyBalanceDelta(previous, -1);
-  }
-  const id = await DB.put("transactions", record);
-  await applyBalanceDelta({ ...record, id }, +1);
-  return id;
+  const ops = [];
+  if (previous && previous.id != null) ops.push({ op: "expect", store: "transactions", id: previous.id, like: previous, fields: BALANCE_FIELDS });
+  if (previous) ops.push(...balanceOps(previous, -1));
+  const putAt = ops.length;
+  ops.push({ op: "put", store: "transactions", obj: record });
+  ops.push(...balanceOps(record, +1));
+  return (await DB.batch(ops))[putAt];
 }
 
 /** Quiénes ya cubrieron su parte de un cargo de domiciliado (cobros ligados al ciclo) */
@@ -798,39 +824,23 @@ async function removePaidCollection(colId) {
   await DB.delete("collections", colId);
 }
 
+/** Ajusta saldos (sign +1 aplica, -1 revierte) leyendo y escribiendo cada cuenta dentro de la MISMA transacción */
 async function applyBalanceDelta(tx, sign) {
-  // Los movimientos importados de estados de cuenta son historial: el saldo ya los incluye
-  if (tx.balanceApplied === false) return;
-  const account = await DB.get("accounts", tx.accountId);
-  if (!account) return;
-
-  if (tx.type === "expense") {
-    // El saldo baja por el TOTAL, aunque tu gasto real sea solo tu parte
-    account.balanceCents -= sign * tx.amountCents;
-    await DB.put("accounts", account);
-  } else if (tx.type === "income") {
-    account.balanceCents += sign * tx.amountCents;
-    await DB.put("accounts", account);
-  } else if (tx.type === "transfer") {
-    account.balanceCents -= sign * tx.amountCents;
-    await DB.put("accounts", account);
-    if (tx.toAccountId) {
-      const toAccount = await DB.get("accounts", tx.toAccountId);
-      if (toAccount) {
-        toAccount.balanceCents += sign * tx.amountCents;
-        await DB.put("accounts", toAccount);
-      }
-    }
-  }
+  const ops = balanceOps(tx, sign);
+  if (ops.length) await DB.batch(ops);
 }
 
+/**
+ * Elimina el movimiento, devuelve su efecto a los saldos y quita los cobros ligados del reparto, todo en un solo lote atómico.
+ * Falla con code "txchanged" (sin tocar nada) si el movimiento ya cambió o ya no existe.
+ */
 async function deleteTransactionWithBalances(tx) {
-  await applyBalanceDelta(tx, -1);
-  await DB.delete("transactions", tx.id);
+  const ops = [{ op: "expect", store: "transactions", id: tx.id, like: tx, fields: BALANCE_FIELDS }, ...balanceOps(tx, -1), { op: "delete", store: "transactions", id: tx.id }];
   // Quitar también los cobros que se registraron con "Ya me pagó"
   for (const part of tx.split?.participants || []) {
-    if (part.collectionId) await DB.delete("collections", part.collectionId);
+    if (part.collectionId) ops.push({ op: "delete", store: "collections", id: part.collectionId });
   }
+  await DB.batch(ops);
 }
 
 window.openTransactionSheet = openTransactionSheet;

@@ -167,7 +167,8 @@ function promisifyRequest(req) {
 function guardedWrite(storeName, gen, run) {
   return openDB().then((db) => new Promise((resolve, reject) => {
     let t, result, failure = null;
-    try { t = db.transaction(storeName === "meta" ? ["meta"] : [storeName, "meta"], "readwrite"); } catch (e) { reject(e); return; }
+    const names = Array.isArray(storeName) ? storeName : [storeName];
+    try { t = db.transaction(names.includes("meta") ? names : names.concat("meta"), "readwrite"); } catch (e) { reject(e); return; }
     const fail = (e) => { if (!failure) { failure = e; try { t.abort(); } catch (_) { /* ya abortada */ } } };
     t.oncomplete = () => resolve(result);
     t.onabort = () => reject(failure || t.error || new Error("abortado"));
@@ -186,7 +187,7 @@ function guardedWrite(storeName, gen, run) {
           fail(dbError("stale", "Los datos cambiaron (se restauró o se borró información) mientras se preparaba esta operación"));
           return;
         }
-        run(t.objectStore(storeName), (v) => { result = v; }, fail);
+        run(t.objectStore(names[0]), (v) => { result = v; }, fail, t);
       } catch (e) { fail(e); }
     };
   }));
@@ -387,6 +388,64 @@ const DB = {
           const w = s.put({ key: metaKey, value: [...list, item] }); w.onsuccess = () => set(item);
         } catch (e) { fail(e); }
       };
+    });
+  },
+  /**
+   * Lote ATÓMICO: todas las operaciones se confirman juntas o no se guarda ninguna. Se ejecutan en UNA transacción de IndexedDB
+   * (junto con la comprobación del bloqueo de restauración y de la generación, que se leen en esa misma transacción).
+   *   { op:"put"|"add", store, obj }   { op:"delete", store, id }
+   *   { op:"adjust", accountId, delta, gate? }  suma `delta` al saldo LEYENDO la cuenta dentro de la transacción (no hay lectura previa
+   *       que otra pestaña pueda dejar vieja). Si la cuenta no existe se omite; con `gate` (otra cuenta) solo se aplica si esa cuenta existe.
+   *       Varios ajustes a la misma cuenta se suman y se escriben una sola vez.
+   *   { op:"expect", store, id, like, fields }  falla con code "txchanged" (y no se guarda nada) si el registro guardado ya no existe o sus
+   *       `fields` difieren de `like` (así no se revierte dos veces el efecto de un movimiento que otra pestaña ya cambió).
+   * Resuelve con un arreglo (la llave de cada put/add, en orden) solo en `oncomplete`. Solo usa peticiones y callbacks dentro de la
+   * transacción (sin await ni promesas), como el resto de db.js: es lo que mejor se lleva con Safari.
+   */
+  batch(ops, opts = {}) {
+    const stores = new Set();
+    for (const o of ops) stores.add(o.op === "adjust" ? "accounts" : o.store);
+    return guardedWrite([...stores], opts.gen !== undefined ? opts.gen : AMBIENT, (first, set, fail, t) => {
+      const out = new Array(ops.length);
+      const norm = (v) => canonicalValue(v === undefined ? null : v);
+      const adjustments = [];
+      for (let i = 0; i < ops.length; i++) {
+        const o = ops[i];
+        if (o.op === "put" || o.op === "add") { const r = t.objectStore(o.store)[o.op](o.obj); r.onsuccess = () => { out[i] = r.result; }; }
+        else if (o.op === "delete") t.objectStore(o.store).delete(o.id);
+        else if (o.op === "adjust") adjustments.push(o);
+        else if (o.op === "expect") {
+          const r = t.objectStore(o.store).get(o.id);
+          r.onsuccess = () => {
+            try {
+              const cur = r.result;
+              const differs = !cur || o.fields.some((f) => norm(cur[f]) !== norm(o.like[f]));
+              if (differs) fail(dbError("txchanged", "El movimiento cambió en otra pestaña mientras se preparaba esta operación"));
+            } catch (e) { fail(e); }
+          };
+        } else { fail(new Error("Operación desconocida: " + o.op)); return; }
+      }
+      if (adjustments.length) {
+        const ids = [...new Set(adjustments.flatMap((a) => (a.gate != null ? [a.accountId, a.gate] : [a.accountId])))];
+        const accounts = new Map(); let left = ids.length; const store = t.objectStore("accounts");
+        for (const id of ids) {
+          const r = store.get(id);
+          r.onsuccess = () => {
+            try {
+              accounts.set(id, r.result || null);
+              if (--left > 0) return;
+              const sums = new Map();
+              for (const a of adjustments) {
+                if (!accounts.get(a.accountId)) continue;                       // cuenta inexistente: se omite
+                if (a.gate != null && !accounts.get(a.gate)) continue;          // p. ej. transferencia sin cuenta de origen
+                sums.set(a.accountId, (sums.get(a.accountId) || 0) + a.delta);
+              }
+              for (const [id2, delta] of sums) { const acc = accounts.get(id2); acc.balanceCents = (acc.balanceCents || 0) + delta; store.put(acc); }
+            } catch (e) { fail(e); }
+          };
+        }
+      }
+      set(out);
     });
   },
   /** Cambia un registro leyéndolo dentro de la transacción (archivar, restaurar…): nunca escribe un objeto viejo. code "missing" si ya no existe. */
