@@ -90,8 +90,13 @@ async function renderStatements(root) {
   }
 
   if (statements.length > 0) {
-    root.appendChild(el("div", { class: "section-heading", style: "margin:18px 0 0;" }, "Estados cargados"));
-    for (const s of statements) {
+    const listOpen = !!window._stmtListOpen;
+    root.appendChild(el("button", {
+      type: "button", class: "btn btn-secondary", style: "margin-top:14px;width:100%;display:flex;justify-content:space-between;align-items:center;",
+      "aria-expanded": listOpen ? "true" : "false",
+      onclick: () => { window._stmtListOpen = !listOpen; Router.render(); },
+    }, [el("span", { style: "font-weight:700;" }, `Estados cargados (${statements.length})`), el("span", {}, listOpen ? "▴" : "▾")]));
+    for (const s of listOpen ? statements : []) {
       const acc = accMap[s.accountId];
       const cutTxt = s.cutDate ? `Del ${DateUtil.formatShort(s.from)} al ${DateUtil.formatShort(s.cutDate)} (corte)` : `Movimientos del ${DateUtil.formatShort(s.from)} al ${DateUtil.formatShort(s.to)}`;
       const importedTxt = s.importedAt ? ` · importado ${DateUtil.formatShort(s.importedAt.slice(0, 10))}` : "";
