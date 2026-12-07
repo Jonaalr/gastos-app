@@ -539,9 +539,9 @@ async function renderImportStatement(root, params) {
       const paid = existing ? existing.paidMonths || 0 : 0;
       const status = existing
         ? paid >= p.current
-          ? `Ya tienes este plan y va en la cuota ${paid} de ${existing.totalMonths}: este estado trae la ${p.current}, es anterior y no cambia nada (no cuenta como pago extra)`
-          : `Ya tienes este plan (va en la cuota ${paid}): avanzará a la cuota ${p.current} de ${p.total}`
-        : `Nuevo plan: cuota ${p.current} de ${p.total}`;
+          ? `Ya tienes esta compra a meses y va en la cuota ${paid} de ${existing.totalMonths}: este estado trae la ${p.current}, es anterior y no cambia nada (no cuenta como pago extra)`
+          : `Ya tienes esta compra a meses (va en la cuota ${paid}): avanzará a la cuota ${p.current} de ${p.total}`
+        : `Nueva compra a meses: cuota ${p.current} de ${p.total}`;
       const countedPlan = msiCountedList.includes(`${state.accountId}|${p.key}`) || state.rows.some((o) => o.msiKey === p.key && (o.selected || o.already));
       const chk = el("input", { type: "checkbox" });
       chk.checked = p.checked;
@@ -550,13 +550,13 @@ async function renderImportStatement(root, params) {
         chk,
         el("span", { style: "font-size:13px;" }, [
           el("div", { style: "font-weight:600;" }, p.name),
-          el("div", { class: "field-hint" }, `${countedPlan ? "El gasto ya se cuenta completo en la compra; las cuotas solo avanzan el plan. " : ""}${status} · ${Money.format(p.monthlyCents)} al mes ${existing && paid >= p.current ? "" : ` · faltan ${remaining} ${remaining === 1 ? "cuota" : "cuotas"}`}`),
+          el("div", { class: "field-hint" }, `${countedPlan ? "El gasto ya se cuenta completo en la compra; las cuotas solo avanzan la cuenta de cuotas. " : ""}${status} · ${Money.format(p.monthlyCents)} al mes ${existing && paid >= p.current ? "" : ` · faltan ${remaining} ${remaining === 1 ? "cuota" : "cuotas"}`}`),
         ]),
       ]);
     });
     return el("div", { class: "card" }, [
       el("div", { class: "section-heading", style: "margin-bottom:6px;" }, "Compras a meses detectadas"),
-      el("div", { class: "field-hint", style: "margin-bottom:8px;" }, "Esto solo actualiza el avance del plan; el cargo de la cuota se importa abajo como un gasto más. Nunca retrocede un plan."),
+      el("div", { class: "field-hint", style: "margin-bottom:8px;" }, "Esto solo actualiza en qué cuota vas; el cargo de la cuota se importa abajo como un gasto más. Nunca retrocede."),
       ...items,
     ]);
   }
@@ -1307,7 +1307,7 @@ async function renderImportStatement(root, params) {
     }
     let cuotaHint = null;
     if (counted) {
-      cuotaHint = el("div", { class: "field-hint", style: "margin:4px 0;" }, "Esta cuota es parte de la compra a meses que ya cuenta como un solo gasto. Al importar NO se crea otro gasto: solo avanza tu plan.");
+      cuotaHint = el("div", { class: "field-hint", style: "margin:4px 0;" }, "Esta cuota es parte de la compra a meses que ya cuenta como un solo gasto. Al importar NO se crea otro gasto: solo avanza en qué cuota vas.");
     } else if (row.msiKey) {
       cuotaHint = el("div", { class: "field-hint", style: "margin:4px 0;" }, "Es la compra completa: se registra una sola vez (con su reparto y bonificaciones). Las cuotas mensuales de esta compra ya no cuentan como gasto.");
     } else if (row.cuota && !row.transfer && !row.refund) {
@@ -1315,9 +1315,9 @@ async function renderImportStatement(root, params) {
       const plan = installmentPlans.find((x) => x.key === key && x.accountId === state.accountId);
       const txt = plan
         ? (plan.paidMonths || 0) >= row.cuota.n
-          ? `Tu plan "${plan.name}" ya va en la cuota ${plan.paidMonths}. Esta es una cuota anterior: se guarda solo como gasto del ${DateUtil.formatShort(m.date)} y el plan no cambia.`
-          : `Tu plan "${plan.name}" va en la cuota ${plan.paidMonths || 0}; al importar avanza a la ${row.cuota.n}.`
-        : `No tienes este plan registrado; se crea desde "Compras a meses detectadas".`;
+          ? `Tu compra a meses "${plan.name}" ya va en la cuota ${plan.paidMonths}. Esta es una cuota anterior: se guarda solo como gasto del ${DateUtil.formatShort(m.date)} y el avance de cuotas no cambia.`
+          : `Tu compra a meses "${plan.name}" va en la cuota ${plan.paidMonths || 0}; al importar avanza a la ${row.cuota.n}.`
+        : `No tienes esta compra a meses registrada; se crea desde "Compras a meses detectadas".`;
       cuotaHint = el("div", { class: "field-hint", style: "margin:4px 0;" }, txt);
     }
     const amountClass = row.transfer ? "transfer" : row.refund ? "income" : "expense";

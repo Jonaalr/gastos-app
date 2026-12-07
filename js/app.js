@@ -47,13 +47,13 @@ function filterChips(options, activeId, onPick) {
 
 const DINERO_TABS = [
   { path: "/accounts", label: "Cuentas", icon: "bank" },
-  { path: "/debts", label: "Deudas", icon: "card" },
-  { path: "/receivables", label: "Préstamos", icon: "handshake" },
+  { path: "/debts", label: "Debo", icon: "card" },
+  { path: "/receivables", label: "Me deben", icon: "handshake" },
 ];
 const REPORTES_TABS = [
   { path: "/transactions", label: "Movimientos", icon: "transfer" },
   { path: "/reports", label: "Informes", icon: "chart" },
-  { path: "/budgets", label: "Planes", icon: "target", match: ["/budgets"] },
+  { path: "/budgets", label: "Presupuestos", icon: "target", match: ["/budgets"] },
 ];
 const PRESTAMOS_FILTERS = [
   { id: "todos", label: "Todos", icon: "filter" },
@@ -64,7 +64,7 @@ const PLANES_VIEWS = [
   { id: "presupuestos", label: "Presupuestos", icon: "pie" },
   { id: "metas", label: "Metas", icon: "flag" },
 ];
-/** Chips de Planes: Presupuestos | Metas, del mismo tamaño */
+/** Chips de Presupuestos: Presupuestos | Metas, del mismo tamaño */
 function planesChips(activeId) {
   return el("div", { class: "filter-row section-chips chips-equal" }, PLANES_VIEWS.map((o) =>
     iconChip(o.icon, o.label, o.id === activeId, () => Router.navigate(o.id === "metas" ? "/budgets?vista=metas" : "/budgets"))
@@ -178,7 +178,7 @@ function expandableFilter(options, activeId, open, onToggle, onPick) {
   }
   return el("div", { class: "filter-row section-chips" }, nodes);
 }
-/** Chip con icono (filtros de Movimientos, Informes y Planes) */
+/** Chip con icono (filtros de Movimientos, Informes y Presupuestos) */
 function iconChip(icon, label, on, onPick) {
   return el("button", { class: `chip${on ? " on" : ""}`, type: "button", onclick: onPick }, [
     el("span", { class: "chip-icon", html: svgIcon(icon, 14) }),
@@ -235,7 +235,6 @@ function registerRoutes() {
   Router.register("/import", renderImportStatement);
   Router.register("/receivables", renderReceivables);
   Router.register("/account", renderAccountDetail);
-  Router.register("/reconcile", renderReconcile);
   Router.register("/debts", renderDebts);
   Router.register("/statements", renderStatements);
 }

@@ -40,9 +40,9 @@ async function renderSettings(root) {
 
   const SECTION_LINKS = [
     ["/accounts", "card", "Cuentas", "Agregar, editar, archivar"],
-    ["/debts", "banknote", "Deudas y compras a meses", "Lo que debes y tus pagos a meses"],
-    ["/receivables", "handshake", "Préstamos y compartidos", "Lo que te deben"],
-    ["/budgets", "target", "Presupuestos", "Planes de gasto por categoría"],
+    ["/debts", "banknote", "Lo que debo", "Deudas y compras a meses"],
+    ["/receivables", "handshake", "Lo que me deben", "Préstamos y gastos compartidos"],
+    ["/budgets", "target", "Presupuestos y metas", "Límites de gasto por categoría y ahorro"],
     ["/transactions", "list", "Movimientos", "Todos tus gastos e ingresos"],
     ["/reports", "chart", "Informes", "Gastos por mes y categoría"],
     ["/calendar", "calendar", "Pagos domiciliados", "Cargos que se repiten"],
