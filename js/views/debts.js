@@ -162,6 +162,8 @@ function openDebtDetailSheet(d) {
 
 /** Crear o editar una deuda (y revisar/borrar sus pagos). */
 async function openDebtSheet(existing) {
+  const session = await DB.openForm();                       // R1: generación y registro originales de ESTE formulario
+  const original = existing ? DB.snapshot(existing) : null;
   const backdrop = el("div", { class: "sheet-backdrop" });
   const sheet = el("div", { class: "sheet" });
   backdrop.appendChild(sheet);
@@ -196,14 +198,10 @@ async function openDebtSheet(existing) {
     const monthlyCents = Money.toCents(sheet.querySelector("#d-monthly").value);
     if (!name) { toast("Ponle un nombre a la deuda", "error"); return; }
     if (totalCents <= 0) { toast("Pon el monto total de la deuda", "error"); return; }
-    const debts = await loadDebts();
-    if (existing) {
-      const i = debts.findIndex((d) => d.id === existing.id);
-      if (i >= 0) debts[i] = { ...debts[i], name, totalCents, monthlyCents };
-    } else {
-      debts.push({ id: uid(), name, totalCents, monthlyCents, payments: [], createdAt: new Date().toISOString() });
-    }
-    await saveDebts(debts);
+    const res = existing
+      ? await FormGuard.edit(session, { metaKey: "debts", id: existing.id, original, edited: { ...original, name, totalCents, monthlyCents }, labels: { name: "Nombre", totalCents: "Monto total", monthlyCents: "Pago mensual" } })
+      : await FormGuard.create(session, { write: (gen) => DB.appendItem("debts", { id: uid(), name, totalCents, monthlyCents, payments: [], createdAt: new Date().toISOString() }, { gen }) });
+    if (!res.ok) return; // no se guardó nada: la hoja sigue abierta con lo escrito
     close();
     Router.render();
   });
@@ -211,6 +209,7 @@ async function openDebtSheet(existing) {
   // Quitar un pago registrado por error (recalcula lo que falta)
   sheet.querySelectorAll("[data-del-pay]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      if (!(await FormGuard.gate(session, { record: { metaKey: "debts", id: existing.id, original } }))) return;
       if (!confirm("¿Quitar este abono? Lo que falta por pagar se recalcula. Si se reflejó como gasto, el gasto también se quita y el saldo de la cuenta se regresa.")) return;
       const debts = await loadDebts();
       const d = debts.find((x) => x.id === existing.id);
@@ -231,7 +230,8 @@ async function openDebtSheet(existing) {
   if (del) {
     del.addEventListener("click", async () => {
       if (!confirm(`¿Eliminar la deuda "${existing.name}"? Tus cuentas y movimientos no cambian.`)) return;
-      await saveDebts((await loadDebts()).filter((d) => d.id !== existing.id));
+      if (!(await FormGuard.gate(session, { record: { metaKey: "debts", id: existing.id, original } }))) return;
+      await session.guard(async () => saveDebts((await loadDebts()).filter((d) => d.id !== existing.id)));
       close();
       Router.render();
     });
@@ -240,6 +240,7 @@ async function openDebtSheet(existing) {
 
 /** Abono a una deuda: eliges de qué cuenta sale y, si quieres, lo reflejas como gasto (baja el saldo). */
 async function openDebtPayment(debt) {
+  const session = await DB.openForm();
   const remaining = debtRemainingCents(debt);
   const accounts = (await DB.getAll("accounts"))
     .filter((a) => !a.archived && a.type !== "savings")
@@ -289,6 +290,9 @@ async function openDebtPayment(debt) {
     if (asExpense && !pickedAccount) { toast("Elige la cuenta de la que sale el abono", "error"); return; }
     const accountId = asExpense ? pickedAccount : null;
 
+    const refs = [["meta-item", "debts", debt.id, "la deuda"]].concat(accountId ? [["accounts", accountId, "la cuenta elegida"]] : []);
+    const res = await FormGuard.create(session, { refs, write: async () => {
+    if (!(await loadDebts()).some((x) => x.id === debt.id)) throw Object.assign(new Error("La deuda ya no existe"), { code: "missing" }); // antes de tocar saldos
     let transactionId = null;
     if (asExpense) {
       // Mismo registro que un gasto normal: sí baja el saldo de la cuenta
@@ -314,6 +318,8 @@ async function openDebtPayment(debt) {
     const d = debts.find((x) => x.id === debt.id);
     if (d) d.payments = [...(d.payments || []), { id: uid(), date, amountCents, note, accountId, transactionId }];
     await saveDebts(debts);
+    } });
+    if (!res.ok) return; // no se guardó nada: la hoja sigue abierta con lo escrito
     close();
     Router.render();
   });
@@ -394,6 +400,8 @@ async function openInstallmentSheet(existing) {
   const close = () => backdrop.remove();
   backdrop.addEventListener("click", (e) => { if (e.target === backdrop) close(); });
 
+  const session = await DB.openForm();                       // R1: generación y registro originales de ESTE formulario
+  const original = existing ? DB.snapshot(existing) : null;
   const accOptions = accounts
     .map((a) => `<option value="${a.id}" ${existing && existing.accountId === a.id ? "selected" : ""}>${escapeHtml(accountPickerLabel(a))}</option>`)
     .join("");
@@ -423,14 +431,13 @@ async function openInstallmentSheet(existing) {
     if (!(paidMonths >= 0 && paidMonths <= totalMonths)) { toast("Las cuotas pagadas deben estar entre 0 y el número de meses", "error"); return; }
     if (!monthlyCents) monthlyCents = Math.round(totalCents / totalMonths);
 
-    const plans = await loadInstallments();
-    if (existing) {
-      const i = plans.findIndex((p) => p.id === existing.id);
-      if (i >= 0) plans[i] = { ...plans[i], name, accountId, totalMonths, monthlyCents, paidMonths, key: StatementImporters.merchantKey(name) };
-    } else {
-      plans.push({ id: uid(), name, accountId, totalMonths, monthlyCents, paidMonths, key: StatementImporters.merchantKey(name), createdAt: new Date().toISOString() });
-    }
-    await saveInstallments(plans);
+    const key = StatementImporters.merchantKey(name);
+    const refs = [["accounts", accountId, "la cuenta elegida"]];
+    const res = existing
+      ? await FormGuard.edit(session, { metaKey: "installments", id: existing.id, original, edited: { ...original, name, accountId, totalMonths, monthlyCents, paidMonths, key }, refs,
+          labels: { name: "Nombre", accountId: "Cuenta", totalMonths: "Meses", monthlyCents: "Cuota", paidMonths: "Cuotas pagadas" } })
+      : await FormGuard.create(session, { refs, write: (gen) => DB.appendItem("installments", { id: uid(), name, accountId, totalMonths, monthlyCents, paidMonths, key, createdAt: new Date().toISOString() }, { gen }) });
+    if (!res.ok) return; // no se guardó nada: la hoja sigue abierta con lo escrito
     close();
     Router.render();
   });
@@ -438,8 +445,9 @@ async function openInstallmentSheet(existing) {
   const del = sheet.querySelector("#i-delete");
   if (del) {
     del.addEventListener("click", async () => {
+      if (!(await FormGuard.gate(session, { record: { metaKey: "installments", id: existing.id, original } }))) return;
       if (!confirm(`¿Eliminar la compra "${existing.name}"? Las cuotas que ya registraste como gasto no cambian.`)) return;
-      await saveInstallments((await loadInstallments()).filter((p) => p.id !== existing.id));
+      await session.guard(async () => saveInstallments((await loadInstallments()).filter((p) => p.id !== existing.id)));
       close();
       Router.render();
     });
@@ -448,6 +456,7 @@ async function openInstallmentSheet(existing) {
 
 /** Registrar una cuota: es un gasto normal en la cuenta/tarjeta y avanza la cuota en que vas. */
 async function openInstallmentPayment(plan) {
+  const session = await DB.openForm();
   const accounts = (await DB.getAll("accounts"))
     .filter((a) => !a.archived && a.type !== "savings")
     .sort(accountPickerCompare);
@@ -476,6 +485,8 @@ async function openInstallmentPayment(plan) {
     if (amountCents <= 0) { toast("Pon el monto de la cuota", "error"); return; }
     const date = sheet.querySelector("#c-date").value || DateUtil.todayISO();
     const accountId = parseInt(sheet.querySelector("#c-account").value, 10);
+    const res = await FormGuard.create(session, { refs: [["meta-item", "installments", plan.id, "la compra a meses"], ["accounts", accountId, "la cuenta elegida"]], write: async () => {
+    if (!(await loadInstallments()).some((x) => x.id === plan.id)) throw Object.assign(new Error("La compra ya no existe"), { code: "missing" }); // antes de tocar saldos
     await saveTransactionWithBalances({
       type: "expense",
       amountCents,
@@ -496,6 +507,8 @@ async function openInstallmentPayment(plan) {
     const p = plans.find((x) => x.id === plan.id);
     if (p) p.paidMonths = Math.min(p.totalMonths, p.paidMonths + 1);
     await saveInstallments(plans);
+    } });
+    if (!res.ok) return; // no se guardó nada
     close();
     Router.render();
   });

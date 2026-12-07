@@ -9,6 +9,7 @@
 
 async function renderImportStatement(root, params) {
   Router.guard = null;
+  const session = await DB.openForm(); // R1: la generación con que se dibujó esta pantalla, ANTES de leer los datos con que se arma la revisión
   const [accounts, categories, allTx, memory, installmentPlans, transferMemory, peopleList, loansList, debtsList, personPayAcc, msiCountedList, skipKeysList] = await Promise.all([
     DB.getAll("accounts"),
     DB.getAll("categories"),
@@ -260,12 +261,15 @@ async function renderImportStatement(root, params) {
   // ---------- Borrador: el avance se guarda en este dispositivo para retomarlo si se recarga la página ----------
   const DRAFT_KEY = "gastos.importDraft.v1";
   const SKIP_FIELDS = new Set(["m", "dup", "i", "importKey", "already"]);
-  function saveDraft() {
+  function saveDraft({ onlySelection = false } = {}) {
     if (!state.parsed || !state.lines || !state.rows.length) return;
     try {
       const rows = {};
       for (const r of state.rows) {
         const o = {};
+        // Tras una restauración las decisiones que apuntan a datos (personas, cuentas, gastos a unir, préstamos…) ya no son confiables:
+        // solo se conserva qué movimientos estaban marcados; lo demás se vuelve a decidir con los datos actuales.
+        if (onlySelection) { rows[r.importKey] = { selected: !!r.selected }; continue; }
         for (const [k, v] of Object.entries(r)) {
           if (SKIP_FIELDS.has(k)) continue;
           try { JSON.stringify(v); o[k] = v; } catch (e) { /* no se guarda lo que no se puede serializar */ }
@@ -918,7 +922,26 @@ async function renderImportStatement(root, params) {
 
 
 
+  /**
+   * R1: la revisión se armó con datos (cuentas, movimientos, duplicados, personas…) de una generación. Si cambió (restauración en esta
+   * u otra pestaña) NO se importa nada con ese cálculo viejo: se guarda el avance, se actualiza la generación de la PANTALLA completa
+   * y se vuelve a armar la revisión con los datos actuales (el estado de cuenta y tus decisiones se conservan en el avance).
+   */
+  async function restartReview(message) {
+    try { saveDraft({ onlySelection: true }); } catch (_) { /* si no se pudo, el estado de cuenta se vuelve a elegir */ }
+    toast(message, "error", 9000);
+    await DB.syncGen();
+    Router.render();
+  }
   async function doImport() {
+    const st = await DB.formStatus(session);
+    if (st.changed) {
+      await restartReview("Los datos cambiaron (se restauró un respaldo) mientras revisabas. No se importó nada. Se vuelve a armar la revisión con los datos actuales; tu avance se conserva: toca «Retomar».");
+      return;
+    }
+    await session.guard(() => doImportInner());
+  }
+  async function doImportInner() {
     const go = reviewBox.querySelector("#imp-go");
     go.disabled = true;
     go.textContent = "Importando…";
@@ -1158,9 +1181,14 @@ async function renderImportStatement(root, params) {
       Router.navigate(`/transactions?month=${topMonth ? topMonth[0] : DateUtil.monthKey()}`);
     } catch (err) {
       console.error(err);
-      toast("No se pudo importar. Intenta de nuevo.", "error");
       go.disabled = false;
       go.textContent = "Importar";
+      if (err && err.code === "stale") {   // cambió la generación a mitad de la importación: lo ya escrito lo reemplazó la restauración
+        await restartReview("Los datos cambiaron (se restauró un respaldo) mientras se importaba. Por seguridad se detuvo y se vuelve a armar la revisión con los datos actuales; tu avance se conserva.");
+        return;
+      }
+      if (err && err.code === "locked") { toast("Hay una restauración sin terminar de comprobar: no se puede importar hasta resolverla (Ajustes).", "error", 8000); return; }
+      toast("No se pudo importar. Intenta de nuevo.", "error");
     }
   }
 }

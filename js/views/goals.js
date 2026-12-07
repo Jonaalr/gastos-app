@@ -57,6 +57,8 @@ async function renderGoalsCard(root) {
 
 /** Crear o editar una meta. */
 async function openGoalSheet(existing) {
+  const session = await DB.openForm();                       // R1: generación y registro originales de ESTE formulario
+  const original = existing ? DB.snapshot(existing) : null;
   const accounts = (await DB.getAll("accounts")).filter((a) => !a.archived && a.type === "savings");
   const backdrop = el("div", { class: "sheet-backdrop" });
   const sheet = el("div", { class: "sheet" });
@@ -93,14 +95,12 @@ async function openGoalSheet(existing) {
     if (targetCents <= 0) { toast("Pon un monto objetivo", "error"); return; }
     const accountId = parseInt(accSel.value, 10) || null;
     const savedCents = accountId ? 0 : Money.toCents(sheet.querySelector("#g-saved").value);
-    const goals = await loadGoals();
-    if (existing) {
-      const i = goals.findIndex((g) => g.id === existing.id);
-      if (i >= 0) goals[i] = { ...goals[i], name, targetCents, accountId, savedCents };
-    } else {
-      goals.push({ id: uid(), name, targetCents, accountId, savedCents, createdAt: new Date().toISOString() });
-    }
-    await saveGoals(goals);
+    const accRef = accountId ? [["accounts", accountId, "la cuenta elegida"]] : [];
+    const res = existing
+      ? await FormGuard.edit(session, { metaKey: "savingsGoals", id: existing.id, original, edited: { ...original, name, targetCents, accountId, savedCents }, refs: accRef,
+          labels: { name: "Nombre", targetCents: "Objetivo", accountId: "Cuenta", savedCents: "Ahorrado" } })
+      : await FormGuard.create(session, { refs: accRef, write: (gen) => DB.appendItem("savingsGoals", { id: uid(), name, targetCents, accountId, savedCents, createdAt: new Date().toISOString() }, { gen }) });
+    if (!res.ok) return; // no se guardó nada: la hoja sigue abierta con lo escrito
     close();
     Router.render();
   });
@@ -108,8 +108,9 @@ async function openGoalSheet(existing) {
   const del = sheet.querySelector("#g-delete");
   if (del) {
     del.addEventListener("click", async () => {
+      if (!(await FormGuard.gate(session, { record: { metaKey: "savingsGoals", id: existing.id, original } }))) return;
       if (!confirm(`¿Eliminar la meta "${existing.name}"? Tus cuentas y movimientos no cambian.`)) return;
-      await saveGoals((await loadGoals()).filter((g) => g.id !== existing.id));
+      await session.guard(async () => saveGoals((await loadGoals()).filter((g) => g.id !== existing.id)));
       close();
       Router.render();
     });
@@ -118,6 +119,8 @@ async function openGoalSheet(existing) {
 
 /** Aporte manual a una meta (no crea movimiento ni toca saldos). */
 async function openGoalContribution(goal) {
+  const session = await DB.openForm();
+  const original = DB.snapshot(goal);
   const backdrop = el("div", { class: "sheet-backdrop" });
   const sheet = el("div", { class: "sheet" });
   backdrop.appendChild(sheet);
@@ -133,10 +136,8 @@ async function openGoalContribution(goal) {
   sheet.querySelector("[data-close]").addEventListener("click", close);
   sheet.querySelector("#c-save").addEventListener("click", async () => {
     const savedCents = Money.toCents(sheet.querySelector("#c-amount").value);
-    const goals = await loadGoals();
-    const i = goals.findIndex((g) => g.id === goal.id);
-    if (i >= 0) goals[i] = { ...goals[i], savedCents: Math.max(0, savedCents) };
-    await saveGoals(goals);
+    const res = await FormGuard.edit(session, { metaKey: "savingsGoals", id: goal.id, original, edited: { ...original, savedCents: Math.max(0, savedCents) }, labels: { savedCents: "Ahorrado" } });
+    if (!res.ok) return; // no se guardó nada
     close();
     Router.render();
   });

@@ -170,7 +170,7 @@ function el(tag, attrs = {}, children = []) {
   return node;
 }
 
-function toast(message, type = "info") {
+function toast(message, type = "info", ms = 3000) {
   const container = document.getElementById("toast-container");
   if (!container) return;
   const node = el("div", { class: `toast toast-${type}` }, message);
@@ -179,7 +179,7 @@ function toast(message, type = "info") {
   setTimeout(() => {
     node.classList.remove("show");
     setTimeout(() => node.remove(), 250);
-  }, 3000);
+  }, ms);
 }
 
 window.Money = Money;

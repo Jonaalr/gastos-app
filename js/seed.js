@@ -24,6 +24,10 @@ const DEFAULT_INCOME_CATEGORIES = [
 ];
 
 async function seedIfNeeded() {
+  try { await seedIfNeededInner(); } catch (e) { if (e && (e.code === "locked" || e.code === "stale")) return; throw e; } // restauración sin terminar: no se escribe nada
+}
+
+async function seedIfNeededInner() {
   const already = await DB.getMeta("seeded", false);
   if (already) return;
 

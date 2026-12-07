@@ -146,10 +146,12 @@ function renderAccountCard(a) {
  */
 let savingsQueue = Promise.resolve();
 function capitalizeSavings() {
-  savingsQueue = savingsQueue.then(runCapitalizeSavings, runCapitalizeSavings);
+  // Coordinado con las restauraciones: si se restaura/borra algo a mitad de camino, se descarta y se repite con los datos nuevos
+  const run = () => DB.guarded((g) => runCapitalizeSavings(g));
+  savingsQueue = savingsQueue.then(run, run);
   return savingsQueue;
 }
-async function runCapitalizeSavings() {
+async function runCapitalizeSavings(g = DB) {
   const today = DateUtil.todayISO();
   const accounts = await DB.getAll("accounts");
   const categories = await DB.getAll("categories");
@@ -168,7 +170,7 @@ async function runCapitalizeSavings() {
       // Cada día queda registrado como "Interés pagado" (no vuelve a cambiar el saldo)
       const day = new Date(start);
       day.setDate(day.getDate() + i + 1);
-      await DB.add("transactions", {
+      await g.add("transactions", {
         type: "income",
         amountCents: net,
         grossCents: gross,
@@ -189,7 +191,7 @@ async function runCapitalizeSavings() {
     }
     a.balanceCents = balance;
     a.rateUpdatedAt = today;
-    await DB.put("accounts", a);
+    await g.put("accounts", a);
   }
 }
 
@@ -274,6 +276,8 @@ async function openAccountSheet({ existing = null, onSaved = null } = {}) {
     await capitalizeSavings();
     existing = (await DB.get("accounts", existing.id)) || existing;
   }
+  const session = await DB.openForm();                       // R1: este formulario conserva SU generación
+  const original = existing ? DB.snapshot(existing) : null;  // y el registro tal como lo abrió
   const data = existing || {
     name: "",
     type: "debit",
@@ -491,6 +495,7 @@ async function openAccountSheet({ existing = null, onSaved = null } = {}) {
   if (existing) {
     // Eliminar solo si la cuenta no tiene movimientos ni metas ligadas (para no perder historial)
     $("#f-delete-account").addEventListener("click", async () => {
+      if (!(await FormGuard.gate(session, { record: { store: "accounts", id: existing.id, original } }))) return;
       const txCount = (await DB.getAll("transactions")).filter((t) => t.accountId === existing.id || t.toAccountId === existing.id).length;
       if (txCount > 0) {
         toast(`Esta cuenta tiene ${txCount} movimiento${txCount === 1 ? "" : "s"}, así que no se puede eliminar. Archívala para ocultarla.`, "error");
@@ -502,7 +507,7 @@ async function openAccountSheet({ existing = null, onSaved = null } = {}) {
         return;
       }
       if (!confirm(`¿Eliminar la cuenta "${existing.name}"? No tiene movimientos, así que no se pierde historial.`)) return;
-      await DB.delete("accounts", existing.id);
+      await session.guard(() => DB.delete("accounts", existing.id, { gen: session.gen }));
       toast("Cuenta eliminada", "success");
       close();
       if (onSaved) onSaved();
@@ -510,8 +515,8 @@ async function openAccountSheet({ existing = null, onSaved = null } = {}) {
 
     $("#f-archive").addEventListener("click", async () => {
       if (!confirm("¿Archivar esta cuenta? Se oculta de Cuentas y del resumen, pero no se borra nada. Puedes restaurarla desde \"Cuentas archivadas\" al final de Cuentas.")) return;
-      existing.archived = true;
-      await DB.put("accounts", existing);
+      if (!(await FormGuard.gate(session, { record: { store: "accounts", id: existing.id, original } }))) return;
+      await DB.update("accounts", existing.id, (a) => ({ ...a, archived: true }), { gen: session.gen }); // relee dentro de la transacción: no escribe el objeto viejo
       close();
       if (onSaved) onSaved();
     });
@@ -554,7 +559,11 @@ async function openAccountSheet({ existing = null, onSaved = null } = {}) {
     };
     if (existing) record.id = existing.id;
 
-    await DB.put("accounts", record);
+    const labels = { name: "Nombre", type: "Tipo", bank: "Banco", balanceCents: "Saldo", creditLimitCents: "Límite de crédito", cutDay: "Día de corte", dueDay: "Día límite de pago", annualRatePct: "Tasa anual", spendable: "Disponible para gastar" };
+    const res = existing
+      ? await FormGuard.edit(session, { store: "accounts", id: existing.id, original, edited: record, labels })
+      : await FormGuard.create(session, { write: (gen) => DB.put("accounts", record, { gen }) });
+    if (!res.ok) return; // no se guardó nada: la hoja sigue abierta con lo escrito
     toast("Cuenta guardada", "success");
     close();
     if (onSaved) onSaved();
@@ -585,10 +594,7 @@ async function renderArchivedAccounts(root) {
   root.appendChild(card);
   card.querySelectorAll("[data-restore-account]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const acc = await DB.get("accounts", parseInt(btn.dataset.restoreAccount, 10));
-      if (!acc) return;
-      acc.archived = false;
-      await DB.put("accounts", acc);
+      try { await DB.update("accounts", parseInt(btn.dataset.restoreAccount, 10), (a) => ({ ...a, archived: false }), { gen: DB.knownGen }); } catch (e) { if (e && e.code === "missing") { toast("Esa cuenta ya no existe", "error"); return; } throw e; }
       toast("Cuenta restaurada", "success");
       Router.render();
     });

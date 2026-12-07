@@ -35,6 +35,12 @@ const Router = {
     const [path, queryString] = hash.split("?");
     const params = new URLSearchParams(queryString || "");
     const renderFn = Router.routes[path] || Router.routes["/dashboard"];
+    // C2.5: al cambiar de pantalla se cierran las hojas abiertas (un formulario abierto no sobrevive a una navegación con datos
+    // que ya no son los suyos) y esta pestaña vuelve a conocer la generación actual. Un re-render en la misma pantalla no la sincroniza.
+    if (Router.current !== path) {
+      document.querySelectorAll(".sheet-backdrop").forEach((b) => b.remove());
+      if (typeof DB !== "undefined" && DB.syncGen) { try { await DB.syncGen(); } catch (_) { /* sin base no hay nada que sincronizar */ } }
+    }
     Router.current = path;
     document.body.dataset.route = path;
     Router.syncNavAutoHide(path);

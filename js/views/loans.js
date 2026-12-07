@@ -74,6 +74,7 @@ async function activeAccountsSorted() {
 }
 
 async function openNewLoanSheet(onSaved) {
+  const session = await DB.openForm();                       // R1: generación de ESTE formulario
   const accounts = await activeAccountsSorted();
   const { sheet, close } = loanSheet("Nuevo préstamo");
   sheet.insertAdjacentHTML("beforeend", `
@@ -105,14 +106,16 @@ async function openNewLoanSheet(onSaved) {
     if (!name) { toast("Escribe a quién le prestaste", "error"); return; }
     if (!principalCents || principalCents <= 0) { toast("Ingresa un monto válido", "error"); return; }
     if (isNew && !accountId) { toast("Elige la cuenta de donde salió el dinero", "error"); return; }
-    if (isNew) {
-      const acc = await DB.get("accounts", accountId);
-      acc.balanceCents = (acc.balanceCents || 0) - principalCents;
-      await DB.put("accounts", acc);
-    }
-    const loans = await loadLoans();
-    loans.push({ id: uid(), name, principalCents, monthlyRatePct: rate, startDate, oldLoan: !isNew, accountId, payments: [], createdAt: new Date().toISOString() });
-    await saveLoans(loans);
+    const res = await FormGuard.create(session, { refs: isNew ? [["accounts", accountId, "la cuenta de donde sale el dinero"]] : [], write: async (gen) => {
+      if (isNew) {
+        const acc = await DB.get("accounts", accountId);
+        if (!acc) throw Object.assign(new Error("La cuenta ya no existe"), { code: "missing" });
+        acc.balanceCents = (acc.balanceCents || 0) - principalCents;
+        await DB.put("accounts", acc, { gen });
+      }
+      await DB.appendItem("loans", { id: uid(), name, principalCents, monthlyRatePct: rate, startDate, oldLoan: !isNew, accountId, payments: [], createdAt: new Date().toISOString() }, { gen });
+    } });
+    if (!res.ok) return; // no se guardó nada: la hoja sigue abierta con lo escrito
     toast("Préstamo guardado", "success");
     close();
     onSaved();
@@ -120,6 +123,7 @@ async function openNewLoanSheet(onSaved) {
 }
 
 async function openLoanPaymentSheet(loan, onSaved) {
+  const session = await DB.openForm();
   const accounts = await activeAccountsSorted();
   const status = loanStatus(loan);
   const { sheet, close } = loanSheet(`Pago de ${loan.name}`);
@@ -151,15 +155,16 @@ async function openLoanPaymentSheet(loan, onSaved) {
     if (!amountCents || amountCents <= 0) { toast("Ingresa un monto válido", "error"); return; }
     if (asIncome && !accountId) { toast("Elige la cuenta donde entró el dinero", "error"); return; }
     if (amountCents > status.owed) { toast("Es más de lo que te deben", "error"); return; }
-    const loans = await loadLoans();
-    const target = loans.find((l) => l.id === loan.id);
-    target.payments = [...(target.payments || []), { id: uid(), date, amountCents, accountId }];
-    await saveLoans(loans);
-    if (accountId) {
-      const acc = await DB.get("accounts", accountId);
-      acc.balanceCents = (acc.balanceCents || 0) + amountCents;
-      await DB.put("accounts", acc);
-    }
+    const res = await FormGuard.create(session, { refs: [["meta-item", "loans", loan.id, "el préstamo"]].concat(accountId ? [["accounts", accountId, "la cuenta donde entró el dinero"]] : []), write: async (gen) => {
+      const loans = await loadLoans();
+      const target = loans.find((l) => l.id === loan.id);
+      const acc = accountId ? await DB.get("accounts", accountId) : null;
+      if (!target || (accountId && !acc)) throw Object.assign(new Error("El préstamo o la cuenta ya no existe"), { code: "missing" }); // antes de escribir nada
+      target.payments = [...(target.payments || []), { id: uid(), date, amountCents, accountId }];
+      await DB.setMeta("loans", loans, { gen });
+      if (acc) { acc.balanceCents = (acc.balanceCents || 0) + amountCents; await DB.put("accounts", acc, { gen }); }
+    } });
+    if (!res.ok) return; // no se guardó nada: la hoja sigue abierta con lo escrito
     toast("Pago registrado", "success");
     close();
     onSaved();
@@ -167,6 +172,8 @@ async function openLoanPaymentSheet(loan, onSaved) {
 }
 
 async function openLoanDetailSheet(loan, onChanged) {
+  const session = await DB.openForm();
+  const original = DB.snapshot(loan);
   const status = loanStatus(loan);
   const { sheet, close } = loanSheet(loan.name);
   const rateTxt = loan.monthlyRatePct ? `${loan.monthlyRatePct}% mensual` : "Sin intereses";
@@ -186,6 +193,7 @@ async function openLoanDetailSheet(loan, onChanged) {
     sheet.appendChild(el("div", { class: "list-item" }, [
       el("div", { class: "main" }, [el("div", { class: "title" }, Money.format(p.amountCents)), el("div", { class: "meta" }, `${DateUtil.formatLong(p.date)}${p.accountId ? "" : " · sin cuenta"}`)]),
       el("button", { class: "btn btn-secondary btn-sm", onclick: async () => {
+        if (!(await FormGuard.gate(session, { record: { metaKey: "loans", id: loan.id, original } }))) return;
         if (!confirm("¿Quitar este pago? Si entró a una cuenta, su saldo baja.")) return;
         const loans = await loadLoans();
         const target = loans.find((l) => l.id === loan.id);
@@ -203,6 +211,7 @@ async function openLoanDetailSheet(loan, onChanged) {
 
   if ((loan.payments || []).length === 0) {
     sheet.appendChild(el("button", { class: "btn btn-secondary mt-8", style: "color:var(--danger);", onclick: async () => {
+      if (!(await FormGuard.gate(session, { record: { metaKey: "loans", id: loan.id, original } }))) return;
       if (!confirm(`¿Eliminar el préstamo a ${loan.name}?`)) return;
       const loans = await loadLoans();
       await saveLoans(loans.filter((l) => l.id !== loan.id));

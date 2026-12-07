@@ -8,6 +8,8 @@
  */
 
 async function openTransactionSheet({ existing = null, prefill = null, onSaved = null } = {}) {
+  const session = await DB.openForm();                        // R1: este formulario conserva SU generación (la de la pantalla desde la que se abrió)
+  const originalExisting = existing ? DB.snapshot(existing) : null;
   const accounts = (await DB.getAll("accounts")).filter((a) => !a.archived);
   if (accounts.length === 0) {
     toast("Primero crea una cuenta en Ajustes → Cuentas", "error");
@@ -483,7 +485,7 @@ async function openTransactionSheet({ existing = null, prefill = null, onSaved =
     });
   }
 
-  sheet.querySelector("#f-save").addEventListener("click", async () => {
+  sheet.querySelector("#f-save").addEventListener("click", () => session.guard(async () => {
     const amount = Money.toCents(sheet.querySelector("#f-amount").value);
     if (!amount || amount <= 0) {
       toast("Ingresa un monto válido", "error");
@@ -496,6 +498,14 @@ async function openTransactionSheet({ existing = null, prefill = null, onSaved =
       return;
     }
     const categoryId = currentType !== "transfer" ? (sheet.querySelector("#f-category").value || null) : null;
+
+    // R1: si los datos cambiaron desde que se abrió el formulario (restauración en esta u otra pestaña), NO se guarda nada calculado
+    // con el estado anterior. Se comprueba que lo elegido y el movimiento editado sigan igual; la generación del formulario se
+    // actualiza SOLO después de esa comprobación y se pide otro toque en Guardar (lo escrito se conserva).
+    const refs = [["accounts", accountId, "la cuenta elegida"]];
+    if (currentType === "transfer") refs.push(["accounts", toAccountId, "la cuenta de destino"]);
+    if (categoryId) refs.push(["categories", parseInt(categoryId, 10), "la categoría elegida"]);
+    if (!(await FormGuard.gate(session, { refs, record: existing ? { store: "transactions", id: existing.id, original: originalExisting, ignore: ["refundedCents"] } : null }))) return;
 
     let splitRecord = null;
     if (currentType === "expense" && split.enabled) {
@@ -692,7 +702,7 @@ async function openTransactionSheet({ existing = null, prefill = null, onSaved =
     toast(alreadyPaid.length ? `${savedMsg} · ${alreadyPaid.join(", ")} ya cubrió el cargo pendiente, no se registró otro pago` : savedMsg, alreadyPaid.length ? "error" : "success");
     close();
     if (onSaved) onSaved();
-  });
+  }));
 }
 
 /**

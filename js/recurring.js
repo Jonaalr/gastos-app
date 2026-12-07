@@ -83,12 +83,21 @@ async function autoRegisterRecurring() {
   if (_autoRecurringBusy) return 0;
   _autoRecurringBusy = true;
   try {
+    // Coordinado con las restauraciones: si se restaura/borra algo a mitad de camino, se descarta y se repite con los datos nuevos
+    return await DB.guarded((g) => runAutoRegisterRecurring(g), { fallback: 0 });
+  } finally {
+    _autoRecurringBusy = false;
+  }
+}
+
+/** Registra los domiciliados que tocan. `g` = manejo de escritura cuyas escrituras comprueban la generación (ver DB.guarded). */
+async function runAutoRegisterRecurring(g) {
     const [allTx, accounts, status] = await Promise.all([DB.getAll("transactions"), DB.getAll("accounts"), loadRecurringStatus()]);
     const accIds = new Set(accounts.filter((a) => !a.archived).map((a) => a.id));
     const due = dueRecurringThisMonth(buildRecurringSeries(allTx), status, DateUtil.todayISO(), allTx).filter((s) => accIds.has(s.last.accountId));
     let n = 0;
     for (const s of due) {
-      await saveTransactionWithBalances({
+      await saveAutoRecurring(g, {
         type: "expense",
         amountCents: s.last.amountCents,
         accountId: s.last.accountId,
@@ -103,17 +112,25 @@ async function autoRegisterRecurring() {
         split: null,
         source: "domiciliado",
         createdAt: new Date().toISOString(),
-      }, null);
+      });
       for (const old of s.txs) {
-        const fresh = await DB.get("transactions", old.id);
-        if (fresh && fresh.isRecurring) await DB.put("transactions", { ...fresh, isRecurring: false });
+        const fresh = await g.get("transactions", old.id);
+        if (fresh && fresh.isRecurring) await g.put("transactions", { ...fresh, isRecurring: false });
       }
       n++;
     }
     return n;
-  } finally {
-    _autoRecurringBusy = false;
+}
+
+/** Guarda un gasto domiciliado automático y descuenta su saldo (como saveTransactionWithBalances, pero con escrituras protegidas por la generación) */
+async function saveAutoRecurring(g, record) {
+  const id = await g.put("transactions", record);
+  const account = await g.get("accounts", record.accountId);
+  if (account) {
+    account.balanceCents -= record.amountCents;
+    await g.put("accounts", account);
   }
+  return id;
 }
 
 /** Series que ya tienen un gasto en el mes dado (mismo comercio, categoría y cuenta) */
@@ -139,6 +156,10 @@ function pendingRecurringCents(allTx, status, todayISO = DateUtil.todayISO()) {
  * cargo automático repetido (mismo domiciliado y mismo mes), que se anota en meta["recurringFixLog"].
  */
 async function normalizeRecurringSeries() {
+  return DB.guarded((g) => runNormalizeRecurringSeries(g), { fallback: { demoted: 0, removed: [] } });
+}
+
+async function runNormalizeRecurringSeries(g) {
   const txs = await DB.getAll("transactions");
   const groups = new Map();
   for (const t of txs) {
@@ -177,16 +198,16 @@ async function normalizeRecurringSeries() {
             // Ya había un cargo ese mes: los cobros pasan a ese ciclo y el repetido se quita
             for (const col of collections.filter((x) => x.cycleId === c.id)) {
               col.cycleId = same.id;
-              await DB.put("collections", col);
+              await g.put("collections", col);
             }
             const charge = c.chargeTxId ? byId.get(c.chargeTxId) : null;
             if (charge && charge.id !== dup.id) {
               if (same.chargeTxId && same.chargeTxId !== charge.id && charge.source === "domiciliado") {
                 removed.push({ ...charge });
-                await DB.delete("transactions", charge.id);
+                await g.delete("transactions", charge.id);
               } else {
                 charge.cycleId = same.id;
-                await DB.put("transactions", charge);
+                await g.put("transactions", charge);
                 if (!same.chargeTxId) same.chargeTxId = charge.id;
               }
             } else if (charge) {
@@ -209,14 +230,14 @@ async function normalizeRecurringSeries() {
         }
       }
       dup.isRecurring = false;
-      await DB.put("transactions", dup);
+      await g.put("transactions", dup);
       demoted += 1;
     }
   }
-  if (cyclesChanged) await DB.setMeta("domCycles", cycles);
+  if (cyclesChanged) await g.setMeta("domCycles", cycles);
   if (removed.length) {
     const log = await DB.getMeta("recurringFixLog", []);
-    await DB.setMeta("recurringFixLog", [...log, { at: new Date().toISOString(), removed }]);
+    await g.setMeta("recurringFixLog", [...log, { at: new Date().toISOString(), removed }]);
   }
   return { demoted, removed };
 }

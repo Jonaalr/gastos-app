@@ -242,6 +242,9 @@ function registerRoutes() {
 async function main() {
   buildShell();
   registerRoutes();
+  // Si una restauración quedó a medias, se resuelve ANTES de cualquier escritura (también de las automáticas)
+  if (typeof checkPendingRestoreAtBoot === "function") await checkPendingRestoreAtBoot();
+  await DB.syncGen().catch(() => {}); // C2.5: generación conocida por esta pestaña (las escrituras manuales la comprueban dentro de su transacción)
   await seedIfNeeded();
   await capitalizeSavings();
   // Un solo gasto marcado por domiciliado y sin plantillas repetidas (corrige datos de versiones anteriores)
@@ -308,10 +311,20 @@ async function promptFirstName() {
   });
   sheet.querySelector("#f-save-name").addEventListener("click", async () => {
     const name = sheet.querySelector("#f-firstname").value.trim();
-    if (name) await DB.setMeta("userName", name);
+    if (name) { await DB.syncGen(); await DB.setMeta("userName", name); }
     backdrop.remove();
     Router.render();
   });
 }
+
+// C2.5: una escritura rechazada porque los datos cambiaron o hay una restauración sin terminar se explica, no se pierde en silencio
+window.addEventListener("unhandledrejection", (ev) => {
+  const e = ev && ev.reason;
+  if (!e || (e.code !== "stale" && e.code !== "locked" && e.code !== "missing")) return;
+  ev.preventDefault();
+  if (e.code === "locked") toast("Hay una restauración sin terminar de comprobar: por seguridad no se guarda nada hasta resolverla. Abre Ajustes.", "error", 6000);
+  else if (e.code === "missing") toast("Ese registro ya no existe (se restauraron datos). No se guardó nada.", "error", 6000);
+  else toast("Los datos cambiaron (se restauró un respaldo o se guardó en otra pestaña) y no se guardó nada. Sal de esta pantalla y vuelve a entrar para ver los datos actuales.", "error", 7000);
+});
 
 document.addEventListener("DOMContentLoaded", main);

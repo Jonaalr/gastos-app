@@ -41,6 +41,8 @@ function renderCategoryList(cats) {
 }
 
 async function openCategoryEditSheet({ existing = null, kind = "expense", onSaved = null } = {}) {
+  const session = await DB.openForm();                       // R1: generación y registro originales de ESTE formulario
+  const original = existing ? DB.snapshot(existing) : null;
   const data = existing || { name: "", icon: "📦", kind, isDefault: false, autoRule: null };
 
   const backdrop = el("div", { class: "sheet-backdrop" });
@@ -93,8 +95,9 @@ async function openCategoryEditSheet({ existing = null, kind = "expense", onSave
 
   if (existing && !existing.isDefault) {
     sheet.querySelector("#f-delete").addEventListener("click", async () => {
+      if (!(await FormGuard.gate(session, { record: { store: "categories", id: existing.id, original } }))) return;
       if (!confirm("¿Eliminar esta categoría? Las transacciones que la usan quedarán sin categoría.")) return;
-      await DB.delete("categories", existing.id);
+      await session.guard(() => DB.delete("categories", existing.id, { gen: session.gen }));
       close();
       if (onSaved) onSaved();
     });
@@ -109,7 +112,11 @@ async function openCategoryEditSheet({ existing = null, kind = "expense", onSave
       icon: sheet.querySelector("#f-icon").value.trim() || "📦",
     };
     if (existing) record.id = existing.id;
-    await DB.put("categories", record);
+    const labels = { name: "Nombre", icon: "Ícono", kind: "Tipo", autoRule: "Regla automática" };
+    const res = existing
+      ? await FormGuard.edit(session, { store: "categories", id: existing.id, original, edited: record, labels })
+      : await FormGuard.create(session, { write: (gen) => DB.put("categories", record, { gen }) });
+    if (!res.ok) return; // no se guardó nada: la hoja sigue abierta con lo escrito
     toast("Categoría guardada", "success");
     close();
     if (onSaved) onSaved();

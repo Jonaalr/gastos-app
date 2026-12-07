@@ -117,6 +117,8 @@ function renderBudgetBar(label, spentCents, limitCents, big = false, monthKey = 
 }
 
 async function openBudgetSheet({ monthKey, existing = null, availableCats = [], onSaved = null } = {}) {
+  const session = await DB.openForm();                       // R1: generación y registro originales de ESTE formulario
+  const original = existing ? DB.snapshot(existing) : null;
   const data = existing || { categoryId: availableCats[0]?.id, monthKey, limitCents: 0 };
   if (!existing && !data.categoryId) {
     toast("No hay categorías disponibles para agregar", "error");
@@ -154,7 +156,8 @@ async function openBudgetSheet({ monthKey, existing = null, availableCats = [], 
 
   if (existing) {
     sheet.querySelector("#f-delete").addEventListener("click", async () => {
-      await DB.delete("budgets", existing.id);
+      if (!(await FormGuard.gate(session, { record: { store: "budgets", id: existing.id, original } }))) return;
+      await session.guard(() => DB.delete("budgets", existing.id, { gen: session.gen }));
       close();
       if (onSaved) onSaved();
     });
@@ -169,7 +172,11 @@ async function openBudgetSheet({ monthKey, existing = null, availableCats = [], 
       limitCents,
     };
     if (existing) record.id = existing.id;
-    await DB.put("budgets", record);
+    const labels = { limitCents: "Límite", categoryId: "Categoría" };
+    const res = existing
+      ? await FormGuard.edit(session, { store: "budgets", id: existing.id, original, edited: record, labels, refs: [["categories", record.categoryId, "la categoría"]] })
+      : await FormGuard.create(session, { refs: [["categories", record.categoryId, "la categoría"]], write: (gen) => DB.put("budgets", record, { gen }) });
+    if (!res.ok) return; // no se guardó nada: la hoja sigue abierta con lo escrito
     toast("Presupuesto guardado", "success");
     close();
     if (onSaved) onSaved();
