@@ -249,7 +249,11 @@ async function renderImportStatement(root, params) {
     const seen = {};
 
     // Compras a meses que el estado de cuenta muestra ("10 DE 12"): se sugieren y tú confirmas
-    state.installments = StatementImporters.installmentsFromMovements(movements).map((p) => ({ ...p, checked: true }));
+    // Un estado viejo (cuota menor o igual a la que ya llevas) no cambia nada del plan: queda sin marcar
+    state.installments = StatementImporters.installmentsFromMovements(movements).map((p) => {
+      const ex = installmentPlans.find((x) => x.key === p.key && x.accountId === state.accountId);
+      return { ...p, checked: !(ex && (ex.paidMonths || 0) >= p.current) };
+    });
 
     state.rows = movements
       .filter((m) => m.kind !== "payment")
@@ -274,6 +278,20 @@ async function renderImportStatement(root, params) {
               return t.amountCents === m.amountCents && days <= 3;
             })
             .sort((x, y) => Math.abs(DateUtil.daysBetween(x.date, m.date)) - Math.abs(DateUtil.daysBetween(y.date, m.date)));
+          // Compra a meses ("09 DE 12 ..."): también se busca la cuota que registraste con "Registrar cuota" o a mano, aunque la fecha difiera
+          const cm = /(\d{1,2})\s+DE\s+(\d{1,2})\s+/i.exec(String(m.rawDescription || ""));
+          if (cm) {
+            const n = parseInt(cm[1], 10);
+            const have = new Set(candidates.map((c) => c.id));
+            allTx.filter((t) => t.type === "expense" && !t.importKey && !have.has(t.id) && (sameName(t.merchant, m.description) || sameName(t.merchant, m.rawDescription)))
+              .filter((t) => {
+                const days = Math.abs(DateUtil.daysBetween(t.date, m.date));
+                const noteN = /cuota\s*(\d{1,2})/i.exec(t.note || "");
+                if (noteN && parseInt(noteN[1], 10) === n) return days <= 120;
+                return t.amountCents === m.amountCents && days <= 45;
+              })
+              .forEach((t) => candidates.push(t));
+          }
           if (candidates.length) dup = { label: `Parecido a uno que ya registraste (${DateUtil.formatShort(candidates[0].date)})`, candidates };
         }
 
@@ -290,6 +308,7 @@ async function renderImportStatement(root, params) {
           m,
           importKey,
           dup,
+          cuota: (() => { const c = /(\d{1,2})\s+DE\s+(\d{1,2})\s+/i.exec(String(m.rawDescription || "")); return c && m.kind === "charge" ? { n: parseInt(c[1], 10), total: parseInt(c[2], 10) } : null; })(),
           already: importedKeys.has(importKey), // este mismo movimiento ya se importó antes
           selected: false, // al abrir, nada seleccionado: marcas solo los que quieras importar
           refund,
@@ -514,8 +533,11 @@ async function renderImportStatement(root, params) {
     const items = plans.map((p) => {
       const existing = installmentPlans.find((x) => x.key === p.key && x.accountId === state.accountId);
       const remaining = p.total - p.current;
+      const paid = existing ? existing.paidMonths || 0 : 0;
       const status = existing
-        ? `Ya tienes este plan: se actualizará a la cuota ${p.current} de ${p.total}`
+        ? paid >= p.current
+          ? `Ya tienes este plan y va en la cuota ${paid} de ${existing.totalMonths}: este estado trae la ${p.current}, es anterior y no cambia nada (no cuenta como pago extra)`
+          : `Ya tienes este plan (va en la cuota ${paid}): avanzará a la cuota ${p.current} de ${p.total}`
         : `Nuevo plan: cuota ${p.current} de ${p.total}`;
       const chk = el("input", { type: "checkbox" });
       chk.checked = p.checked;
@@ -524,13 +546,13 @@ async function renderImportStatement(root, params) {
         chk,
         el("span", { style: "font-size:13px;" }, [
           el("div", { style: "font-weight:600;" }, p.name),
-          el("div", { class: "field-hint" }, `${status} · ${Money.format(p.monthlyCents)} al mes · faltan ${remaining} ${remaining === 1 ? "cuota" : "cuotas"}`),
+          el("div", { class: "field-hint" }, `${status} · ${Money.format(p.monthlyCents)} al mes ${existing && paid >= p.current ? "" : ` · faltan ${remaining} ${remaining === 1 ? "cuota" : "cuotas"}`}`),
         ]),
       ]);
     });
     return el("div", { class: "card" }, [
       el("div", { class: "section-heading", style: "margin-bottom:6px;" }, "Compras a meses detectadas"),
-      el("div", { class: "field-hint", style: "margin-bottom:8px;" }, "Las cuotas cuentan como gasto mensual. Marca las que quieras registrar."),
+      el("div", { class: "field-hint", style: "margin-bottom:8px;" }, "Esto solo actualiza el avance del plan; el cargo de la cuota se importa abajo como un gasto más. Nunca retrocede un plan."),
       ...items,
     ]);
   }
@@ -1124,6 +1146,7 @@ async function renderImportStatement(root, params) {
     const typePill = row.cardPayment ? null : el("button", { type: "button", class: `imp-type-pill${curType === "base" ? "" : " set"}` }, `${typeLabels[curType]} ▾`);
     if (typePill) typePill.addEventListener("click", (e) => { e.preventDefault(); openTypeSheet(isIncomeKind ? "¿Qué es este abono?" : "¿Qué es este cargo?", typeOptions, curType, pickType); });
     const tags = row.cardPayment ? [] : [typePill, ...(row.transfer || row.payLink || row.refund ? [] : [shareBtn])];
+    if (row.cuota) tags.push(el("span", { class: "imp-tag" }, `Cuota ${row.cuota.n} de ${row.cuota.total}`));
     if (m.holder === "digital") tags.push(el("span", { class: "imp-tag" }, "Tarjeta digital"));
     if (row.already) tags.push(el("span", { class: "imp-tag warn" }, "Ya importado"));
     if (row.cardPayment) tags.push(el("span", { class: "imp-tag" }, "Pago de tarjeta · no es gasto"));
@@ -1265,6 +1288,17 @@ async function renderImportStatement(root, params) {
         ]);
       }
     }
+    let cuotaHint = null;
+    if (row.cuota && !row.transfer && !row.refund) {
+      const key = StatementImporters.merchantKey(m.description);
+      const plan = installmentPlans.find((x) => x.key === key && x.accountId === state.accountId);
+      const txt = plan
+        ? (plan.paidMonths || 0) >= row.cuota.n
+          ? `Tu plan "${plan.name}" ya va en la cuota ${plan.paidMonths}. Esta es una cuota anterior: se guarda solo como gasto del ${DateUtil.formatShort(m.date)} y el plan no cambia.`
+          : `Tu plan "${plan.name}" va en la cuota ${plan.paidMonths || 0}; al importar avanza a la ${row.cuota.n}.`
+        : `No tienes este plan registrado; se crea desde "Compras a meses detectadas".`;
+      cuotaHint = el("div", { class: "field-hint", style: "margin:4px 0;" }, txt);
+    }
     const amountClass = row.transfer ? "transfer" : row.refund ? "income" : "expense";
     const amountSign = row.transfer ? "⇄ " : row.refund ? "+" : "-";
     const wrap = el("div", { class: `imp-row${row.selected ? "" : " off"}` }, [
@@ -1273,6 +1307,7 @@ async function renderImportStatement(root, params) {
         el("div", { class: "imp-top" }, [nameWrap, el("span", { class: `imp-amount ${amountClass}` }, `${amountSign}${Money.format(m.amountCents)}`), ...(cepIconBtn ? [cepIconBtn] : []), detailBtn]),
         el("div", { class: "imp-sub" }, [el("span", {}, DateUtil.formatShort(m.date)), ...tags]),
         ...(row.showDetail ? [detail] : []),
+        ...(cuotaHint ? [cuotaHint] : []),
         ...(dupPanel ? [dupPanel] : []),
         ...(sharePanel ? [sharePanel] : []),
         ...(destSelect && !linkedXfer ? [el("div", { class: "field-hint", style: "margin:6px 0 2px;" }, row.cardPayment ? "Tarjeta a la que se pagó" : incomingTransfer ? "Cuenta de la que vino" : "Cuenta a la que se fue")] : []),
