@@ -1513,6 +1513,12 @@ async function renderImportStatement(root, params) {
       return;
     }
     const batch = `${info.bank}-${info.last4}-${info.cutDate || "s/f"}`;
+    // Guardar el periodo real del estado (no solo las fechas de los movimientos) para el cuadro de estados
+    if (info.periodStart && info.periodEnd) {
+      const per = { ...(await DB.getMeta("statementPeriods", {})) };
+      per[batch] = { from: info.periodStart, to: info.periodEnd };
+      await DB.setMeta("statementPeriods", per);
+    }
     const now = new Date().toISOString();
     const monthCount = {};
     let linked = 0;

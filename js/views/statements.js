@@ -36,7 +36,9 @@ function statementMonth(s) {
 }
 
 async function renderStatements(root) {
-  const [statements, accounts] = await Promise.all([loadStatements(), DB.getAll("accounts")]);
+  const [statements, accounts, periods] = await Promise.all([loadStatements(), DB.getAll("accounts"), DB.getMeta("statementPeriods", {})]);
+  // Periodo real del estado si lo guardamos al importarlo; si no, solo se conoce el corte (los movimientos pueden ser pocos)
+  for (const st of statements) { const per = periods[st.key]; if (per) { st.pFrom = per.from; st.pTo = per.to; } }
   const accMap = Object.fromEntries(accounts.map((a) => [a.id, a]));
 
   root.appendChild(el("div", { class: "topbar" }, [el("h1", {}, "Estados de cuenta")]));
@@ -68,7 +70,7 @@ async function renderStatements(root) {
       const on = loaded.has(k);
       const label = MESES_ES[Number(k.split("-")[1]) - 1].slice(0, 3);
       const st = mine.find((x) => statementMonth(x) === k);
-      const range = st ? `${DateUtil.formatShort(st.from)} – ${DateUtil.formatShort(st.cutDate || st.to)}` : "";
+      const range = !st ? "" : st.pFrom ? `${DateUtil.formatShort(st.pFrom)} – ${DateUtil.formatShort(st.pTo)}` : `corte ${DateUtil.formatShort(st.cutDate || st.to)}`;
       return el("div", { class: `stmt-m${on ? " on" : ""}${before ? " before" : ""}`, title: `${label} ${k.split("-")[0]}${range ? " · " + range : ""}` }, [
         el("div", { class: "stmt-name" }, label),
         el("div", { class: "stmt-mark" }, on ? "✓" : before ? "" : "—"),
@@ -98,7 +100,7 @@ async function renderStatements(root) {
     }, [el("span", { style: "font-weight:700;" }, `Estados cargados (${statements.length})`), el("span", {}, listOpen ? "▴" : "▾")]));
     for (const s of listOpen ? statements : []) {
       const acc = accMap[s.accountId];
-      const cutTxt = s.cutDate ? `Del ${DateUtil.formatShort(s.from)} al ${DateUtil.formatShort(s.cutDate)} (corte)` : `Movimientos del ${DateUtil.formatShort(s.from)} al ${DateUtil.formatShort(s.to)}`;
+      const cutTxt = s.pFrom ? `Del ${DateUtil.formatShort(s.pFrom)} al ${DateUtil.formatShort(s.pTo)}` : s.cutDate ? `Corte ${DateUtil.formatShort(s.cutDate)}` : `Movimientos del ${DateUtil.formatShort(s.from)} al ${DateUtil.formatShort(s.to)}`;
       const importedTxt = s.importedAt ? ` · importado ${DateUtil.formatShort(s.importedAt.slice(0, 10))}` : "";
       root.appendChild(el("div", { class: "card", style: "margin-top:12px;" }, [
         el("div", { class: "flex-between" }, [
