@@ -67,7 +67,7 @@ function categoryOptions(categories) {
 
 async function renderImportStatement(root, params) {
   Router.guard = null;
-  const [accounts, categories, allTx, memory, installmentPlans, transferMemory, peopleList, loansList, debtsList, personPayAcc] = await Promise.all([
+  const [accounts, categories, allTx, memory, installmentPlans, transferMemory, peopleList, loansList, debtsList, personPayAcc, msiCountedList, skipKeysList] = await Promise.all([
     DB.getAll("accounts"),
     DB.getAll("categories"),
     DB.getAll("transactions"),
@@ -78,6 +78,8 @@ async function renderImportStatement(root, params) {
     DB.getMeta("loans", []),
     DB.getMeta("debts", []),
     DB.getMeta("personPayAccount", {}), // personId -> cuenta donde te pagó la última vez
+    DB.getMeta("msiCounted", []), // "cuenta|comercio" de compras a meses cuyo gasto ya se contó completo (sus cuotas no son gasto)
+    DB.getMeta("importSkipKeys", []), // movimientos del estado consumidos sin crear gasto (cuotas ya contadas)
   ]);
   peopleList.sort((a, b) => a.name.localeCompare(b.name));
   const activeAccounts = accounts.filter((a) => !a.archived).sort(accountPickerCompare);
@@ -244,7 +246,7 @@ async function renderImportStatement(root, params) {
   // ---------- Preparar filas (categorías y duplicados) ----------
   function prepareRows() {
     const { info, movements } = state.parsed;
-    const importedKeys = new Set(allTx.filter((t) => t.importKey).map((t) => t.importKey));
+    const importedKeys = new Set([...allTx.filter((t) => t.importKey).map((t) => t.importKey), ...skipKeysList]);
     const manualTx = allTx.filter((t) => t.accountId === state.accountId && t.type === "expense" && !t.importKey);
     const seen = {};
 
@@ -308,6 +310,7 @@ async function renderImportStatement(root, params) {
           m,
           importKey,
           dup,
+          msiKey: (() => { const raw = String(m.rawDescription || ""); if (m.kind !== "charge" || !/\bA\s+\d{1,2}\s+MESES\b/i.test(raw)) return null; return StatementImporters.merchantKey(raw.split(";")[0].replace(/\s+A\s+\d{1,2}\s+MESES.*$/i, "")) || null; })(),
           cuota: (() => { const c = /(\d{1,2})\s+DE\s+(\d{1,2})\s+/i.exec(String(m.rawDescription || "")); return c && m.kind === "charge" ? { n: parseInt(c[1], 10), total: parseInt(c[2], 10) } : null; })(),
           already: importedKeys.has(importKey), // este mismo movimiento ya se importó antes
           selected: false, // al abrir, nada seleccionado: marcas solo los que quieras importar
@@ -539,6 +542,7 @@ async function renderImportStatement(root, params) {
           ? `Ya tienes este plan y va en la cuota ${paid} de ${existing.totalMonths}: este estado trae la ${p.current}, es anterior y no cambia nada (no cuenta como pago extra)`
           : `Ya tienes este plan (va en la cuota ${paid}): avanzará a la cuota ${p.current} de ${p.total}`
         : `Nuevo plan: cuota ${p.current} de ${p.total}`;
+      const countedPlan = msiCountedList.includes(`${state.accountId}|${p.key}`) || state.rows.some((o) => o.msiKey === p.key && (o.selected || o.already));
       const chk = el("input", { type: "checkbox" });
       chk.checked = p.checked;
       chk.addEventListener("change", () => { p.checked = chk.checked; });
@@ -546,7 +550,7 @@ async function renderImportStatement(root, params) {
         chk,
         el("span", { style: "font-size:13px;" }, [
           el("div", { style: "font-weight:600;" }, p.name),
-          el("div", { class: "field-hint" }, `${status} · ${Money.format(p.monthlyCents)} al mes ${existing && paid >= p.current ? "" : ` · faltan ${remaining} ${remaining === 1 ? "cuota" : "cuotas"}`}`),
+          el("div", { class: "field-hint" }, `${countedPlan ? "El gasto ya se cuenta completo en la compra; las cuotas solo avanzan el plan. " : ""}${status} · ${Money.format(p.monthlyCents)} al mes ${existing && paid >= p.current ? "" : ` · faltan ${remaining} ${remaining === 1 ? "cuota" : "cuotas"}`}`),
         ]),
       ]);
     });
@@ -810,6 +814,15 @@ async function renderImportStatement(root, params) {
       .sort((a, b) => Math.abs(DateUtil.daysBetween(a.date, m.date)) - Math.abs(DateUtil.daysBetween(b.date, m.date)));
   }
 
+  /** Una cuota "N DE M" cuya compra completa ya cuenta como gasto (en este estado o en uno anterior): no es un gasto nuevo */
+  function cuotaCounted(row) {
+    if (!row.cuota || row.transfer || row.refund) return false;
+    const key = StatementImporters.merchantKey(row.m.description);
+    if (!key) return false;
+    if (msiCountedList.includes(`${state.accountId}|${key}`)) return true;
+    return state.rows.some((o) => o.msiKey === key && (o.selected || o.already));
+  }
+
   function renderRow(row) {
     const m = row.m;
     const chk = el("input", { type: "checkbox" });
@@ -1062,8 +1075,9 @@ async function renderImportStatement(root, params) {
 
     // Posible duplicado: una tira compacta; la abres para ver el gasto parecido y tú decides (nada se une solo)
     let dupPanel = null;
+    const _cc = cuotaCounted(row);
     const linkedId = typeof row.dupChoice === "number" ? row.dupChoice : null;
-    if (row.dup && row.dup.candidates && !row.transfer && !row.refund) {
+    if (row.dup && row.dup.candidates && !row.transfer && !row.refund && !_cc) {
       const cands = row.dup.candidates;
       const linkedTx = linkedId ? cands.find((c) => c.id === linkedId) : null;
       const first = linkedTx || cands[0];
@@ -1146,7 +1160,10 @@ async function renderImportStatement(root, params) {
     const typePill = row.cardPayment ? null : el("button", { type: "button", class: `imp-type-pill${curType === "base" ? "" : " set"}` }, `${typeLabels[curType]} ▾`);
     if (typePill) typePill.addEventListener("click", (e) => { e.preventDefault(); openTypeSheet(isIncomeKind ? "¿Qué es este abono?" : "¿Qué es este cargo?", typeOptions, curType, pickType); });
     const tags = row.cardPayment ? [] : [typePill, ...(row.transfer || row.payLink || row.refund ? [] : [shareBtn])];
+    const counted = cuotaCounted(row);
     if (row.cuota) tags.push(el("span", { class: "imp-tag" }, `Cuota ${row.cuota.n} de ${row.cuota.total}`));
+    if (row.msiKey) tags.push(el("span", { class: "imp-tag" }, "Compra a meses · se cuenta completa"));
+    if (counted) tags.push(el("span", { class: "imp-tag warn" }, "Ya contada · no es gasto"));
     if (m.holder === "digital") tags.push(el("span", { class: "imp-tag" }, "Tarjeta digital"));
     if (row.already) tags.push(el("span", { class: "imp-tag warn" }, "Ya importado"));
     if (row.cardPayment) tags.push(el("span", { class: "imp-tag" }, "Pago de tarjeta · no es gasto"));
@@ -1289,7 +1306,11 @@ async function renderImportStatement(root, params) {
       }
     }
     let cuotaHint = null;
-    if (row.cuota && !row.transfer && !row.refund) {
+    if (counted) {
+      cuotaHint = el("div", { class: "field-hint", style: "margin:4px 0;" }, "Esta cuota es parte de la compra a meses que ya cuenta como un solo gasto. Al importar NO se crea otro gasto: solo avanza tu plan.");
+    } else if (row.msiKey) {
+      cuotaHint = el("div", { class: "field-hint", style: "margin:4px 0;" }, "Es la compra completa: se registra una sola vez (con su reparto y bonificaciones). Las cuotas mensuales de esta compra ya no cuentan como gasto.");
+    } else if (row.cuota && !row.transfer && !row.refund) {
       const key = StatementImporters.merchantKey(m.description);
       const plan = installmentPlans.find((x) => x.key === key && x.accountId === state.accountId);
       const txt = plan
@@ -1526,7 +1547,9 @@ async function renderImportStatement(root, params) {
     try {
       const idByRow = {}; // movimiento del estado de cuenta -> id del gasto guardado (para ligar reembolsos)
       const refundsOfExpenses = [];
+      const skipNow = [];
       for (const r of chosen) {
+        if (cuotaCounted(r)) { skipNow.push(r.importKey); continue; } // ya contada en la compra completa: no crea otro gasto
         if (r.payLink && !r.transfer && !r.reimburse) {
           await saveImportedLoanOrDebtPayment(r, batch, now);
           const mk0 = DateUtil.monthKey(r.m.date);
@@ -1652,6 +1675,11 @@ async function renderImportStatement(root, params) {
         if (r.shared && r.sharePaid) for (const [pid, acc] of Object.entries(r.sharePaid)) if (acc) pmem[pid] = acc;
       }
       await DB.setMeta("personPayAccount", pmem);
+
+      // Recordar: compras a meses contadas completas y cuotas consumidas sin gasto
+      const newCounted = chosen.filter((r) => r.msiKey).map((r) => `${state.accountId}|${r.msiKey}`);
+      if (newCounted.length) await DB.setMeta("msiCounted", [...new Set([...msiCountedList, ...newCounted])]);
+      if (skipNow.length) await DB.setMeta("importSkipKeys", [...new Set([...skipKeysList, ...skipNow])]);
 
       // Compras a meses confirmadas: crear el plan o avanzar su cuota actual
       const checkedPlans = (state.installments || []).filter((p) => p.checked);
