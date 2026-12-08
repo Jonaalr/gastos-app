@@ -132,6 +132,16 @@ async function renderDashboard(root) {
     ])
   );
 
+  // ---- Este mes: lo gastado y el presupuesto que queda (separado del dinero en cuentas) ----
+  // Mismos cálculos que el anillo del mes (gastado) y que Presupuestos (total presupuestado)
+  const budgetsThisMonth = await DB.getAllByIndex("budgets", "monthKey", thisMonth);
+  const budgetLimit = budgetsThisMonth.reduce((s, b) => s + (b.limitCents || 0), 0);
+  const budgetedCats = new Set(budgetsThisMonth.map((b) => b.categoryId));
+  const budgetSpent = txThisMonth
+    .filter((t) => t.type === "expense" && t.categoryId && budgetedCats.has(t.categoryId))
+    .reduce((s, t) => s + myShareCents(t), 0);
+  root.appendChild(renderMonthSummary({ monthKey: thisMonth, spent: expenseThisMonth, budgetLimit, budgetSpent }));
+
   // ---- Pendientes: lo que conviene atender hoy (solo aparece si hay algo) ----
   const pendingCard = await renderPendingCard(activeAccounts, transactions, recStatus, catMap);
   if (pendingCard) root.appendChild(pendingCard);
@@ -381,6 +391,44 @@ async function renderPendingCard(accounts, transactions, recStatus, catMap) {
 
   if (rows.length === 0) return null;
   return el("div", { class: "card pending-card" }, [el("div", { class: "card-title" }, "Pendientes"), ...rows]);
+}
+
+/** Tarjeta «Este mes»: cuánto se ha gastado y cuánto presupuesto queda. Sin presupuesto, lo dice (no inventa cifras). */
+function renderMonthSummary({ monthKey, spent, budgetLimit, budgetSpent }) {
+  const now = new Date();
+  const monthName = MONTHS_ES[now.getMonth()].toLowerCase();
+  const go = (route) => () => Router.navigate(route);
+  const spentBlock = el("div", { class: "ms-block hero-nav", role: "button", tabindex: "0", onclick: go("/transactions?tipo=gasto") }, [
+    el("div", { class: "ms-label" }, [`Gastado en ${monthName}`, el("span", { class: "hero-go" }, "›")]),
+    el("div", { class: "ms-value" }, Money.format(spent)),
+  ]);
+
+  let budgetBlock;
+  if (budgetLimit > 0) {
+    const left = budgetLimit - budgetSpent;
+    const realPct = Math.round((budgetSpent / budgetLimit) * 100);
+    const pct = Math.min(100, realPct);
+    const level = pct >= 100 ? "danger" : pct >= 80 ? "warn" : "";
+    const daysLeft = DateUtil.daysInMonth(now.getFullYear(), now.getMonth()) - now.getDate() + 1;
+    const perDay = left > 0 && daysLeft > 1 ? ` · ${Money.format(Math.floor(left / daysLeft))} por día` : "";
+    budgetBlock = el("div", { class: "ms-block hero-nav", role: "button", tabindex: "0", onclick: go(`/budgets?month=${monthKey}`) }, [
+      el("div", { class: "ms-label" }, [left < 0 ? "Presupuesto excedido" : "Presupuesto disponible", el("span", { class: "hero-go" }, "›")]),
+      el("div", { class: "flex-between" }, [
+        el("div", { class: `ms-value${left < 0 ? " neg" : ""}` }, left < 0 ? `−${Money.format(-left)}` : Money.format(left)),
+        el("div", { class: `badge ${level || "success"}` }, `${realPct}%`),
+      ]),
+      el("div", { class: "progress-track" }, [el("div", { class: `progress-fill ${level}`, style: `width:${pct}%` })]),
+      el("div", { class: "ms-hint" }, `${Money.format(budgetSpent)} de ${Money.format(budgetLimit)}${perDay}`),
+      budgetSpent !== spent ? el("div", { class: "ms-hint" }, "Solo cuenta las categorías con presupuesto") : null,
+    ]);
+  } else {
+    budgetBlock = el("div", { class: "ms-block hero-nav", role: "button", tabindex: "0", onclick: go(`/budgets?month=${monthKey}`) }, [
+      el("div", { class: "ms-label" }, ["Presupuesto", el("span", { class: "hero-go" }, "›")]),
+      el("div", { class: "ms-empty" }, "Sin presupuesto este mes"),
+      el("div", { class: "ms-hint" }, "Toca para configurarlo"),
+    ]);
+  }
+  return el("div", { class: "card month-summary" }, [el("div", { class: "card-title" }, "Este mes"), spentBlock, budgetBlock]);
 }
 
 function bankLogoFor(account) {
