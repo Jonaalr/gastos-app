@@ -76,7 +76,15 @@ console.log("Importes ambiguos");
   const odd = P("Compra por $1.250 en Soriana");
   eq("$1.250 es dudoso: ofrece 1.25 y 1,250", [odd.amountStatus, odd.amountCandidates.map((c) => c.cents)], ["pick", [125, 125000]]);
   const ok = P("Saldo $5,000.00\nSpotify $129.00");
-  eq("el saldo se ofrece aparte, con su etiqueta", ok.amountCandidates.map((c) => [c.cents, c.label]), [[12900, ""], [500000, "Saldo"]]);
+  eq("el saldo ya no se ofrece como alternativa", ok.amountCandidates.map((c) => [c.cents, c.label]), [[12900, ""]]);
+  const hoy = P("Abarrey Nogales\nGastaste $59.90 · Gastos de hoy $76.90");
+  eq("«Gastos de hoy» no es alternativa: importe claro y una sola opción", [hoy.amountCents, hoy.amountStatus, hoy.amountCandidates.map((c) => c.cents)], [5990, "ok", [5990]]);
+  const sub = P("TIENDA\nSUBTOTAL $450.00\nIVA $72.00\nTOTAL $522.00");
+  eq("subtotal e IVA tampoco se ofrecen", sub.amountCandidates.map((c) => c.cents), [52200]);
+  const solo = P("Saldo $5,000.00");
+  eq("si lo único que hay es un saldo, se pide elegir (no se da por bueno)", [solo.amountCents, solo.amountStatus, solo.amountCandidates.length], [0, "pick", 1]);
+  const real = P("Ticket $300.00 y $450.00\nGastos de hoy $900.00");
+  eq("con ambigüedad real se ofrecen solo los posibles y no los acumulados", [real.amountStatus, real.amountCandidates.map((c) => c.cents)], ["pick", [30000, 45000]]);
   eq("sin importes", amt("Hola, ¿cómo estás?"), [0, "none"]);
   eq("importe cero se ignora", amt("Cargo $0.00"), [0, "none"]);
 }

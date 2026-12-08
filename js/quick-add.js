@@ -180,16 +180,16 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   }
   // Captura: qué se leyó bien, qué es estimado y qué falta (para marcarlo y pedir que lo confirmes)
   const cap = prefill?.capture || null;
+  const DATE_HINTS = { today: "Fecha estimada", file: "Fecha de la imagen", relative: "Fecha estimada", "text-ambiguous": "¿Día o mes? Revísala" };
   const capFields = cap
     ? {
-        amount: cap.amountStatus === "ok" ? ["ok", "Importe leído"] : ["pend", "Elige el importe"],
-        date: cap.dateSource === "text" ? ["ok", "Fecha leída"] : ["est", cap.dateNote],
-        merchant: cap.merchantStatus === "ok" ? ["ok", "Comercio leído"] : cap.merchantStatus === "guess" ? ["est", "Comercio dudoso: revísalo"] : ["pend", "Comercio sin leer"],
-        account: validAccount(prefill?.accountId) ? ["ok", `Cuenta de ${cap.bankName || "la captura"}`] : ["est", "Cuenta sugerida: revísala"],
+        amount: cap.amountStatus === "ok" ? ["ok", ""] : ["pend", "¿Cuál es el importe?"],
+        date: cap.dateSource === "text" ? ["ok", ""] : ["est", DATE_HINTS[cap.dateSource] || "Fecha estimada"],
+        merchant: cap.merchantStatus === "ok" ? ["ok", ""] : cap.merchantStatus === "guess" ? ["est", "Revisa el comercio"] : ["pend", "No pude leer el comercio"],
       }
     : null;
-  const CONFIRMED = { amount: "Importe confirmado", date: "Fecha confirmada", merchant: "Comercio confirmado", account: "Cuenta confirmada" };
-  const capCands = cap && ((cap.candidates || []).length > 1 || cap.amountStatus === "pick") ? cap.candidates : [];
+  // Los importes a elegir solo aparecen cuando de verdad hay duda
+  const capCands = cap && cap.amountStatus === "pick" ? cap.candidates : [];
   let dupTxs = null; // gastos ya guardados, para avisar si esta captura parece repetida
 
   const backdrop = el("div", { class: "sheet-backdrop" });
@@ -230,7 +230,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
         <button type="button" class="sheet-close" id="qa-close" aria-label="Cerrar">✕</button>
       </div>
     </div>
-    ${prefill?.notice ? `<div class="capture-notice${capFields ? " qa-only-expense" : ""}"><span class="cap-title">${escapeHtml(prefill.notice)}</span>${capFields ? `<div class="cap-pills" id="cap-pills"></div>` : ""}</div>` : ""}
+    ${prefill?.notice && !capFields ? `<div class="capture-notice">${escapeHtml(prefill.notice)}</div>` : ""}
 
     <div class="cap-dup qa-only-expense" id="cap-dup" hidden></div>
 
@@ -241,7 +241,8 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     </div>
 
     <div class="qa-amount" id="qa-amount" aria-live="polite"><span class="qa-cur">$</span><span id="qa-amount-val">0</span></div>
-    ${capCands.length ? `<div class="cap-cands qa-only-expense${cap.amountStatus === "pick" ? "" : " more"}" id="cap-cands"><span class="cap-cands-label">${cap.amountStatus === "pick" ? "¿Cuál es el importe?" : "Otros importes:"}</span>${capCands.map((c) => `<button type="button" class="cap-cand" data-cents="${c.cents}">${Money.format(c.cents)}${c.label ? `<small>${escapeHtml(c.label)}</small>` : ""}</button>`).join("")}</div>` : ""}
+    ${cap && cap.amountStatus === "ok" ? `<div class="cap-src qa-only-expense" id="cap-src">${svgIcon("camera", 12)}<span>De la captura</span></div>` : ""}
+    ${capCands.length ? `<div class="cap-cands qa-only-expense" id="cap-cands"><span class="cap-cands-label">¿Cuál es el importe?</span>${capCands.map((c) => `<button type="button" class="cap-cand" data-cents="${c.cents}">${Money.format(c.cents)}${c.label ? `<small>${escapeHtml(c.label)}</small>` : ""}</button>`).join("")}</div>` : ""}
 
     <div class="qa-where">
       <input type="text" id="qa-merchant" placeholder="¿En dónde? (opcional)" autocomplete="off" autocapitalize="words" value="${escapeHtml(prefill?.merchant || "")}">
@@ -250,6 +251,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
         <option value="__other__">Otra fecha…</option>
       </select></div>
     </div>
+    <div class="cap-hints qa-only-expense" id="cap-hints" hidden></div>
     <div class="qa-chips qa-only-expense" id="qa-chips"></div>
 
     <div class="qa-cats qa-not-transfer" id="qa-cats" role="group" aria-label="Categoría"></div>
@@ -322,6 +324,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     } else if (a === "0") a = k;
     else if (a.length < 7) a += k;
     state.amount = a;
+    $("#cap-src")?.remove();
     confirmField("amount");
     drawAmount();
   }
@@ -329,25 +332,25 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   // Tocar el monto regresa al teclado de números (cierra el teclado de letras)
   $("#qa-amount").addEventListener("click", () => merchantInput.blur());
 
-  // ---------- Captura: lo leído, lo estimado y lo pendiente ----------
-  const FIELD_NAMES = { amount: "importe", date: "fecha", merchant: "comercio", account: "cuenta" };
-  function drawPills() {
-    const box = $("#cap-pills");
+  // ---------- Captura: indicaciones discretas junto al campo (solo lo estimado o dudoso) ----------
+  function drawHints() {
+    const box = $("#cap-hints");
     if (!box || !capFields) return;
-    const good = Object.keys(capFields).filter((k) => capFields[k][0] === "ok" && !capFields[k].confirmed);
-    const rest = Object.entries(capFields).filter(([k, v]) => v[0] !== "ok" || v.confirmed);
     box.innerHTML = "";
-    if (good.length) {
-      const names = good.map((k) => (k === "account" && cap.bankName ? `cuenta de ${cap.bankName}` : FIELD_NAMES[k]));
-      box.appendChild(el("span", { class: "cap-pill ok", "data-group": "1" }, `Leído: ${names.join(", ")}`));
+    for (const f of ["merchant", "date"]) {
+      const [kind, text] = capFields[f];
+      if (kind !== "ok" && !capFields[f].confirmed) box.appendChild(el("span", { class: `cap-hint cap-hint-${f}`, "data-f": f }, text));
     }
-    for (const [k, v] of rest) box.appendChild(el("span", { class: `cap-pill ${v[0]}`, "data-f": k }, v[1]));
+    box.hidden = !box.children.length;
+    updateTight();
   }
-  const flagTarget = { amount: () => $("#qa-amount"), merchant: () => merchantInput, date: () => $(".qa-date"), account: () => $(".qa-meta .qa-account") };
-  if (capFields) {
-    for (const [k, [kind]] of Object.entries(capFields)) if (kind !== "ok") flagTarget[k]().classList.add(`qa-flag-${kind}`);
-    drawPills();
+  // En pantallas bajas, si la captura trae algo extra (indicaciones, importes a elegir, aviso) la hoja se compacta;
+  // sin nada extra queda idéntica al registro manual
+  function updateTight() {
+    const h = $("#cap-hints");
+    sheet.classList.toggle("qa-tight", !!capCands.length || !!(h && !h.hidden) || sheet.classList.contains("qa-dup"));
   }
+  drawHints();
   updateSaveState();
   // Con varios importes posibles, Guardar espera a que elijas uno (o lo escribas)
   function updateSaveState() {
@@ -360,15 +363,15 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   // El usuario tocó o corrigió ese dato: deja de estar «pendiente» o «estimado»
   function confirmField(f) {
     if (!capFields || !capFields[f] || capFields[f][0] === "ok") return;
-    capFields[f] = ["ok", CONFIRMED[f]];
+    capFields[f] = ["ok", ""];
     capFields[f].confirmed = true;
-    drawPills();
+    drawHints();
     updateSaveState();
-    flagTarget[f]().classList.remove("qa-flag-est", "qa-flag-pend");
   }
   sheet.querySelectorAll(".cap-cand").forEach((btn) =>
     btn.addEventListener("click", () => {
       state.amount = (parseInt(btn.dataset.cents, 10) / 100).toFixed(2).replace(/\.00$/, "");
+      $("#cap-src")?.remove();
       confirmField("amount");
       drawAmount();
     })
@@ -384,6 +387,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     }
     box.hidden = !hit;
     sheet.classList.toggle("qa-dup", !!hit);
+    updateTight();
     $("#qa-save").textContent = hit ? "Guardar de todos modos" : "Guardar";
     if (!hit) return;
     box.innerHTML = `<strong>${hit.level === "alta" ? "Parece que ya registraste este gasto" : "Podría estar repetido"}</strong>
@@ -413,7 +417,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     }
     applying = false;
   }
-  accSel.addEventListener("change", () => { if (!applying) { state.accountTouched = true; confirmField("account"); } refreshDup(); });
+  accSel.addEventListener("change", () => { if (!applying) { state.accountTouched = true; } refreshDup(); });
   catSel.addEventListener("change", () => { if (!applying) state.categoryTouched = true; drawCats(); });
   incCatSel.addEventListener("change", () => { if (!applying) state.incomeCatTouched = true; drawCats(); });
 

@@ -445,9 +445,9 @@ function parseCaptureAmounts(flat) {
   const top = pool[0];
   const second = pool[1];
   const clear = !top.odd && (pool.length === 1 ? top.score >= 0 : top.score >= 2 && top.score > second.score);
-  const candidates = [...pool, ...all.filter((c) => !pool.includes(c)).sort(byRank)]
-    .slice(0, 5)
-    .map((c) => ({ cents: c.cents, label: c.label, odd: c.odd }));
+  // Solo se ofrecen importes que pueden ser el gasto: los acumulados o informativos (saldo, "gastos de hoy",
+  // subtotal, IVA…) quedan fuera de la lista, salvo que no haya nada más
+  const candidates = pool.slice(0, 5).map((c) => ({ cents: c.cents, label: c.label, odd: c.odd }));
   return { cents: clear ? top.cents : 0, status: clear ? "ok" : "pick", candidates };
 }
 
