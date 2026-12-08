@@ -1489,7 +1489,7 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
 .cap-dup strong, .cr-dup strong { color: var(--warn); font-weight: 700; }
 :root[data-theme="light"] .cap-dup { border-color: #b45309; }
 :root[data-theme="light"] .cap-dup strong, :root[data-theme="light"] .cr-dup strong { color: #b45309; }
-.cap-dup small, .cr-dup small { font-size: 12px; color: var(--text-dim); }
+.cr-dup small { font-size: 12px; color: var(--text-dim); }
 .cr-cands { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
 .cr-cands:empty { display: none; }
 .cr-row .cap-cand { padding: 4px 10px; font-size: 14px; }
@@ -1715,4 +1715,45 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
   .qa-transfer .fsel-btn, .qa-swap { height: 42px; }
   .qa-swap { width: 42px; }
   .qa-tr-to .qa-account { margin-right: 50px; }
+}
+
+/* Capturas: la hoja se compacta para que el teclado entero quepa junto al aviso y el botón */
+.qa-cap .capture-notice { margin-bottom: 8px; padding: 7px 12px; }
+.qa-cap .qa-amount { font-size: 40px; padding: 8px 0 6px; }
+.qa-cap .qa-cur { font-size: 22px; }
+.qa-cap .cap-cands { margin: -2px 0 8px; }
+.qa-cap .qa-key { height: 37px; font-size: 20px; }
+.qa-cap .qa-keypad { gap: 5px; margin-top: 8px; }
+.qa-cap .qa-meta { margin-top: 6px; }
+.qa-cap .qa-cats { margin-top: 6px; }
+.qa-cap .qa-meta .fsel-btn, .qa-cap .qa-meta .qa-split { height: 42px; }
+.qa-cap .qa-where input, .qa-cap .qa-where .fsel-btn { height: 44px; }
+.qa-cap .cap-dup { margin-bottom: 8px; padding: 6px 12px; }
+.qa-cap .cap-dup span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Con el aviso visible, «Guardar de todos modos» cabe en una línea */
+.qa-dup .qa-actions .btn-secondary { flex-basis: 30%; }
+.qa-dup #qa-save { white-space: nowrap; font-size: 15px; padding-left: 6px; padding-right: 6px; }
+/* Guardar deshabilitado (importe sin elegir) */
+#qa-save.is-blocked, #qa-save:disabled { opacity: 0.4; filter: saturate(0.4); pointer-events: none; }
+/* Pantallas bajas (iPhone SE y parecidas): con el aviso de duplicado, el teclado sigue cabiendo */
+@media (max-height: 740px) {
+  .qa-cap { max-height: 93vh; }
+  .qa-cap .qa-key { height: 34px; font-size: 19px; }
+  .qa-cap .qa-keypad { gap: 4px; margin-top: 6px; }
+  .qa-cap .qa-amount { font-size: 36px; padding: 4px 0 4px; }
+  .qa-cap .qa-header { margin-bottom: 6px; }
+  .qa-cap .qa-type { margin-bottom: 4px; }
+  .qa-cap.qa-dup .cap-title { display: none; }
+  .qa-cap.qa-dup .capture-notice { padding: 5px 10px; margin-bottom: 6px; }
+  .qa-cap.qa-dup .cap-pills { margin-top: 0; }
+  .qa-cap .qa-meta .fsel-btn, .qa-cap .qa-meta .qa-split { height: 40px; }
+  .qa-cap .qa-where input, .qa-cap .qa-where .fsel-btn { height: 40px; }
+  .qa-cap .qa-cats { margin-top: 4px; }
+  /* Importes de apoyo (el principal ya está elegido): una sola línea, sin rótulo */
+  .qa-cap .cap-cands.more { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; margin-bottom: 6px; }
+  .qa-cap .cap-cands.more .cap-cands-label { display: none; }
+  .qa-cap .cap-cands.more .cap-cand { flex: 0 0 auto; padding: 3px 10px; font-size: 14px; }
+  .qa-cap.qa-dup .cap-pill.ok { display: none; } /* con el aviso a la vista, lo bien leído se omite */
+  .qa-cap .qa-key { height: 33px; }
+  .qa-cap .qa-amount { font-size: 34px; }
 }

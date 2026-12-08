@@ -193,7 +193,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   let dupTxs = null; // gastos ya guardados, para avisar si esta captura parece repetida
 
   const backdrop = el("div", { class: "sheet-backdrop" });
-  const sheet = el("div", { class: "sheet qa-sheet qa-is-expense" });
+  const sheet = el("div", { class: `sheet qa-sheet qa-is-expense${cap ? " qa-cap" : ""}` });
   backdrop.appendChild(sheet);
   const unlift = liftSheetAboveKeyboard(backdrop, sheet);
   const close = () => {
@@ -230,7 +230,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
         <button type="button" class="sheet-close" id="qa-close" aria-label="Cerrar">✕</button>
       </div>
     </div>
-    ${prefill?.notice ? `<div class="capture-notice${capFields ? " qa-only-expense" : ""}">${escapeHtml(prefill.notice)}${capFields ? `<div class="cap-pills" id="cap-pills"></div>` : ""}</div>` : ""}
+    ${prefill?.notice ? `<div class="capture-notice${capFields ? " qa-only-expense" : ""}"><span class="cap-title">${escapeHtml(prefill.notice)}</span>${capFields ? `<div class="cap-pills" id="cap-pills"></div>` : ""}</div>` : ""}
 
     <div class="cap-dup qa-only-expense" id="cap-dup" hidden></div>
 
@@ -241,7 +241,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     </div>
 
     <div class="qa-amount" id="qa-amount" aria-live="polite"><span class="qa-cur">$</span><span id="qa-amount-val">0</span></div>
-    ${capCands.length ? `<div class="cap-cands qa-only-expense" id="cap-cands"><span class="cap-cands-label">${cap.amountStatus === "pick" ? "¿Cuál es el importe?" : "Otros importes:"}</span>${capCands.map((c) => `<button type="button" class="cap-cand" data-cents="${c.cents}">${Money.format(c.cents)}${c.label ? `<small>${escapeHtml(c.label)}</small>` : ""}</button>`).join("")}</div>` : ""}
+    ${capCands.length ? `<div class="cap-cands qa-only-expense${cap.amountStatus === "pick" ? "" : " more"}" id="cap-cands"><span class="cap-cands-label">${cap.amountStatus === "pick" ? "¿Cuál es el importe?" : "Otros importes:"}</span>${capCands.map((c) => `<button type="button" class="cap-cand" data-cents="${c.cents}">${Money.format(c.cents)}${c.label ? `<small>${escapeHtml(c.label)}</small>` : ""}</button>`).join("")}</div>` : ""}
 
     <div class="qa-where">
       <input type="text" id="qa-merchant" placeholder="¿En dónde? (opcional)" autocomplete="off" autocapitalize="words" value="${escapeHtml(prefill?.merchant || "")}">
@@ -348,12 +348,22 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     for (const [k, [kind]] of Object.entries(capFields)) if (kind !== "ok") flagTarget[k]().classList.add(`qa-flag-${kind}`);
     drawPills();
   }
+  updateSaveState();
+  // Con varios importes posibles, Guardar espera a que elijas uno (o lo escribas)
+  function updateSaveState() {
+    const blocked = state.type === "expense" && !!capFields && capFields.amount[0] === "pend";
+    const btn = $("#qa-save");
+    btn.disabled = blocked;
+    btn.classList.toggle("is-blocked", blocked);
+    btn.setAttribute("aria-disabled", blocked ? "true" : "false");
+  }
   // El usuario tocó o corrigió ese dato: deja de estar «pendiente» o «estimado»
   function confirmField(f) {
     if (!capFields || !capFields[f] || capFields[f][0] === "ok") return;
     capFields[f] = ["ok", CONFIRMED[f]];
     capFields[f].confirmed = true;
     drawPills();
+    updateSaveState();
     flagTarget[f]().classList.remove("qa-flag-est", "qa-flag-pend");
   }
   sheet.querySelectorAll(".cap-cand").forEach((btn) =>
@@ -373,11 +383,11 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
       hit = findCaptureDuplicate({ amountCents: amountCents(), accountId: num(accSel), date: state.date, merchant: merchantInput.value }, dupTxs);
     }
     box.hidden = !hit;
+    sheet.classList.toggle("qa-dup", !!hit);
     $("#qa-save").textContent = hit ? "Guardar de todos modos" : "Guardar";
     if (!hit) return;
     box.innerHTML = `<strong>${hit.level === "alta" ? "Parece que ya registraste este gasto" : "Podría estar repetido"}</strong>
-      <span>Se parece a: ${escapeHtml(describeCaptureTx(hit.tx, allAccounts))}</span>
-      <small>${escapeHtml(captureDupText(hit))}. Si es otra compra, guárdalo igual.</small>`;
+      <span>Se parece a: ${escapeHtml(describeCaptureTx(hit.tx, allAccounts))}</span>`;
   }
   if (prefill?.source === "ocr") DB.getAll("transactions").then((list) => { dupTxs = list; refreshDup(); });
 
@@ -569,6 +579,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     drawCats();
     drawTransferInfo();
     refreshDup();
+    updateSaveState();
   }
   sheet.querySelectorAll(".qa-type button").forEach((btn) => btn.addEventListener("click", () => setType(btn.dataset.type)));
 
@@ -610,7 +621,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   // ---------- Guardar ----------
   let saving = false;
   $("#qa-save").addEventListener("click", async () => {
-    if (saving) return;
+    if (saving || $("#qa-save").disabled) return;
     const amount = amountCents();
     if (!amount || amount <= 0) {
       toast("Escribe el monto", "error");
