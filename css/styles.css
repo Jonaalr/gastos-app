@@ -1374,13 +1374,25 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
   color: var(--text);
 }
 /* Categoría con un toque: las más usadas en una fila; "Más…" despliega todas */
-.qa-cats { display: flex; gap: 6px; overflow-x: auto; margin: 10px -18px 0; padding: 0 18px 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.qa-cats { display: flex; gap: 6px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; margin: 10px -18px 0; padding: 0 18px 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .qa-cats::-webkit-scrollbar { display: none; }
-.qa-cats.expanded { flex-wrap: wrap; overflow: visible; margin: 10px 0 0; padding: 0; }
 .qa-cat { flex: 0 0 auto; margin: 0; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--text); }
 .qa-cat.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 .qa-cat-ico { font-size: 15px; line-height: 1; }
 .qa-cat-more { color: var(--accent); font-weight: 600; }
+.catpick-backdrop { z-index: 160; }
+.catpick { padding: 14px 8px 8px; max-width: 360px; max-height: min(78vh, 560px); display: flex; flex-direction: column; }
+.catpick-head { display: flex; align-items: center; justify-content: space-between; padding: 0 12px 10px; }
+.catpick-title { font-size: 16px; font-weight: 700; }
+.catpick-x { width: 32px; height: 32px; border-radius: 50%; background: transparent; color: var(--text-dim); font-size: 16px; }
+.catpick-list { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.catpick-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; padding: 8px 12px; border-radius: 12px; background: transparent; color: var(--text); font-size: 16px; text-align: left; }
+.catpick-row:active { background: var(--bg-hover, rgba(127,127,127,.12)); }
+.catpick-row.active { color: var(--accent); font-weight: 600; }
+.catpick-ico { width: 26px; text-align: center; font-size: 20px; line-height: 1; }
+.catpick-name { flex: 1; }
+.catpick-check { font-weight: 700; }
+.catpick-none { color: var(--text-dim); padding-left: 50px; }
 .qa-hidden { display: none; }
 /* Cuenta (la última que usaste) y Repartir en una sola fila */
 .qa-meta { display: flex; align-items: center; gap: 8px; margin-top: 10px; }

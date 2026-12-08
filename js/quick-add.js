@@ -422,8 +422,8 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   incCatSel.addEventListener("change", () => { if (!applying) state.incomeCatTouched = true; drawCats(); });
 
   // ---------- Categoría con un toque (gasto o ingreso) ----------
-  // Primero las que más usas; sin historial, el orden de tus categorías. "Más" muestra todas.
-  const TOP_CATS = 6;
+  // Fila deslizable con todas las categorías: primero las que más usas; sin historial, el orden
+  // de tus categorías. "＋ Más" abre la lista completa en una ventana.
   const kinds = {
     expense: { sel: catSel, list: categories, top: habits.topCategoryIds, touch: () => { state.categoryTouched = true; } },
     income: { sel: incCatSel, list: incomeCategories, top: habits.topIncomeCategoryIds, touch: () => { state.incomeCatTouched = true; } },
@@ -432,17 +432,15 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     k.byId = new Map(k.list.map((c) => [c.id, c]));
     k.ranked = [...k.top.filter((id) => k.byId.has(id)), ...k.list.map((c) => c.id).filter((id) => !k.top.includes(id))];
   }
-  let catsExpanded = false;
-  function drawCats() {
+  function drawCats(reveal) {
     const box = $("#qa-cats");
     const k = kinds[state.type];
+    const keepLeft = box.scrollLeft;
     box.innerHTML = "";
     if (!k) return;
     const current = num(k.sel);
-    let ids = catsExpanded ? k.ranked : k.ranked.slice(0, TOP_CATS);
-    if (current && !ids.includes(current)) ids = [current, ...ids]; // la elegida siempre visible
-    box.classList.toggle("expanded", catsExpanded);
-    for (const id of ids) {
+    let activeChip = null;
+    for (const id of k.ranked) {
       const c = k.byId.get(id);
       if (!c) continue;
       const on = id === current;
@@ -452,17 +450,58 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
       ]);
       chip.addEventListener("click", () => {
         k.touch();
-        catsExpanded = false;
         setSelect(k.sel, on ? "" : id); // tocar la elegida la quita (Sin categoría)
-        drawCats();
       });
+      if (on) activeChip = chip;
       box.appendChild(chip);
     }
-    if (k.ranked.length > TOP_CATS) {
-      const more = el("button", { type: "button", class: "chip qa-cat qa-cat-more" }, catsExpanded ? "Menos" : "Más…");
-      more.addEventListener("click", () => { catsExpanded = !catsExpanded; drawCats(); });
+    if (k.ranked.length) {
+      const more = el("button", { type: "button", class: "chip qa-cat qa-cat-more", "aria-haspopup": "dialog" }, "＋ Más");
+      more.addEventListener("click", () => openCatPicker(k));
       box.appendChild(more);
     }
+    box.scrollLeft = keepLeft; // redibujar no debe mover la fila
+    if (reveal && activeChip) {
+      const r = activeChip.getBoundingClientRect(), br = box.getBoundingClientRect();
+      if (r.left < br.left + 18 || r.right > br.right - 18) box.scrollLeft += r.left - br.left - 18;
+    }
+  }
+
+  // Ventana con todas las categorías; al elegir una vuelve al registro rápido con ella marcada.
+  function openCatPicker(k) {
+    const current = num(k.sel);
+    const backdrop = el("div", { class: "picker-backdrop catpick-backdrop" });
+    const popup = el("div", { class: "picker-popup catpick", role: "dialog", "aria-modal": "true", "aria-label": "Categorías" });
+    const close = () => backdrop.remove();
+    const choose = (id) => {
+      k.touch();
+      setSelect(k.sel, id === null ? "" : id);
+      close();
+      drawCats(true);
+    };
+    popup.appendChild(el("div", { class: "catpick-head" }, [
+      el("div", { class: "catpick-title" }, "Categorías"),
+      el("button", { type: "button", class: "catpick-x", "aria-label": "Cerrar", onclick: close }, "✕"),
+    ]));
+    const list = el("div", { class: "catpick-list" });
+    for (const id of k.ranked) {
+      const c = k.byId.get(id);
+      if (!c) continue;
+      const on = id === current;
+      const row = el("button", { type: "button", class: `catpick-row${on ? " active" : ""}`, "aria-pressed": on ? "true" : "false" }, [
+        el("span", { class: "catpick-ico" }, c.icon || ""),
+        el("span", { class: "catpick-name" }, c.name),
+        on ? el("span", { class: "catpick-check", "aria-hidden": "true" }, "✓") : null,
+      ]);
+      row.addEventListener("click", () => choose(id));
+      list.appendChild(row);
+    }
+    if (current) list.appendChild(el("button", { type: "button", class: "catpick-row catpick-none", onclick: () => choose(null) }, "Sin categoría"));
+    popup.appendChild(list);
+    backdrop.appendChild(popup);
+    backdrop.addEventListener("click", (e) => { if (e.target === backdrop) close(); });
+    document.body.appendChild(backdrop);
+    list.querySelector(".active")?.scrollIntoView({ block: "center" });
   }
 
   function drawChips() {
@@ -573,13 +612,13 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   function setType(type) {
     if (type === state.type) return;
     state.type = type;
-    catsExpanded = false;
     sheet.classList.remove("qa-is-expense", "qa-is-income", "qa-is-transfer");
     sheet.classList.add(`qa-is-${type}`);
     sheet.querySelectorAll(".qa-type button").forEach((b) => b.classList.toggle("active", b.dataset.type === type));
     $("#qa-title").textContent = TITLES[type];
     merchantInput.placeholder = PLACEHOLDERS[type];
     if (type === "expense") drawChips();
+    $("#qa-cats").scrollLeft = 0;
     drawCats();
     drawTransferInfo();
     refreshDup();
