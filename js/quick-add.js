@@ -4,6 +4,7 @@
  * El botón + abre esta hoja: monto con teclado propio, tus comercios frecuentes como botones,
  * y la cuenta y categoría ya sugeridas según tu historial. Un gasto habitual queda en
  * monto -> comercio -> Guardar. Lo demás (reparto, nota, domiciliado) vive en "Más opciones".
+ * Ingreso y Transferencia usan la misma hoja, cada uno solo con los campos que necesita.
  *
  * También se usa como confirmación corta de una captura o un dictado.
  */
@@ -28,6 +29,8 @@ function expenseAccounts(accounts) {
  *  - find(texto): el comercio del historial que corresponde a un texto (exacto o por inicio)
  *  - lastAccountId: la cuenta del último gasto que registraste tú (no importado)
  *  - topCategoryIds: categorías de gasto que más usas (frecuencia con peso por recencia)
+ *  - lastIncomeAccountId, topIncomeCategoryIds: lo mismo para ingresos (sin reembolsos en el orden)
+ *  - lastTransfer: { accountId, toAccountId } de la última transferencia que registraste
  */
 async function loadSpendingHabits() {
   const txs = await DB.getAll("transactions");
@@ -36,7 +39,27 @@ async function loadSpendingHabits() {
   let lastAccountId = null;
   let lastStamp = "";
   const catScore = new Map();
+  let lastIncomeAccountId = null;
+  let lastIncomeStamp = "";
+  let lastTransfer = null;
+  let lastTransferStamp = "";
+  const incomeCatScore = new Map();
   for (const t of txs) {
+    if (t.type === "income" || t.type === "transfer") {
+      const mine = t.balanceApplied !== false; // registrado por ti, no importado
+      const stamp = t.createdAt || "";
+      if (t.type === "income") {
+        if (mine && stamp > lastIncomeStamp) { lastIncomeStamp = stamp; lastIncomeAccountId = t.accountId; }
+        if (t.categoryId && t.date && !t.reimbursement) {
+          const age = DateUtil.daysBetween(t.date.slice(0, 10), today);
+          if (age <= 365 && age >= -1) incomeCatScore.set(t.categoryId, (incomeCatScore.get(t.categoryId) || 0) + 1 / (1 + Math.max(0, age) / 30));
+        }
+      } else if (mine && t.toAccountId && stamp > lastTransferStamp) {
+        lastTransferStamp = stamp;
+        lastTransfer = { accountId: t.accountId, toAccountId: t.toAccountId };
+      }
+      continue;
+    }
     if (t.type !== "expense") continue;
     const manual = t.balanceApplied !== false;
     if (t.categoryId && t.date) {
@@ -81,7 +104,8 @@ async function loadSpendingHabits() {
     return list.find((e) => e.key.length >= 3 && (k.startsWith(e.key) || e.key.startsWith(k))) || null;
   }
   const topCategoryIds = [...catScore.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
-  return { list, find, lastAccountId, topCategoryIds };
+  const topIncomeCategoryIds = [...incomeCatScore.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  return { list, find, lastAccountId, topCategoryIds, lastIncomeAccountId, topIncomeCategoryIds, lastTransfer };
 }
 
 /** Categoría sugerida para un comercio: primero tu historial, luego las reglas de la categoría */
@@ -126,23 +150,35 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     toast("Primero crea una cuenta en Dinero → Cuentas", "error");
     return;
   }
-  const [habits, categories] = await Promise.all([loadSpendingHabits(), DB.getAllByIndex("categories", "kind", "expense")]);
-  const validAccount = (id) => (accounts.some((a) => a.id === id) ? id : null);
+  // Mismos criterios que el formulario completo: ingreso sin tarjetas de crédito; transferencia, todas
+  const incomeAccounts = allAccounts.filter((a) => a.type !== "credit").sort(accountPickerCompare);
+  const transferAccounts = allAccounts.slice().sort(accountPickerCompare);
+  const [habits, categories, incomeCategories] = await Promise.all([
+    loadSpendingHabits(),
+    DB.getAllByIndex("categories", "kind", "expense"),
+    DB.getAllByIndex("categories", "kind", "income"),
+  ]);
+  const inList = (list) => (id) => (list.some((a) => a.id === id) ? id : null);
+  const validAccount = inList(accounts);
+  const validIncome = inList(incomeAccounts);
+  const validTransfer = inList(transferAccounts);
 
   const today = DateUtil.todayISO();
   const state = {
+    type: "expense",
     amount: "",
     date: (prefill?.date || today).slice(0, 10),
     // Si la captura reconoció el banco, esa cuenta manda; si no, se sugiere por historial
     accountTouched: !!validAccount(prefill?.accountId),
     categoryTouched: !!prefill?.categoryId,
+    incomeCatTouched: false,
   };
   if (prefill?.amountCents) {
     state.amount = (prefill.amountCents / 100).toFixed(2).replace(/\.00$/, "");
   }
 
   const backdrop = el("div", { class: "sheet-backdrop" });
-  const sheet = el("div", { class: "sheet qa-sheet" });
+  const sheet = el("div", { class: "sheet qa-sheet qa-is-expense" });
   backdrop.appendChild(sheet);
   const unlift = liftSheetAboveKeyboard(backdrop, sheet);
   const close = () => {
@@ -167,13 +203,15 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     [dayISO(2), "Antier"],
   ];
   if (!dateChoices.some(([iso]) => iso === state.date)) dateChoices.unshift([state.date, DateUtil.formatShort(state.date)]);
+  const opts = (list) => list.map((a) => `<option value="${a.id}">${escapeHtml(accountPickerLabel(a))}</option>`).join("");
+  const catOpts = (list) => `<option value="">Sin categoría</option>${list.map((c) => `<option value="${c.id}">${escapeHtml(categoryLabel(c))}</option>`).join("")}`;
 
   sheet.innerHTML = `
     <div class="sheet-header qa-header">
-      <h2>Nuevo gasto</h2>
+      <h2 id="qa-title">Nuevo gasto</h2>
       <div class="qa-tools">
-        <button type="button" class="qa-tool" id="qa-capture">${svgIcon("camera", 16)}<span>Capturas</span></button>
-        <button type="button" class="qa-tool" id="qa-voice">${svgIcon("mic", 16)}<span>Dictar</span></button>
+        <button type="button" class="qa-tool qa-only-expense" id="qa-capture">${svgIcon("camera", 16)}<span>Capturas</span></button>
+        <button type="button" class="qa-tool qa-only-expense" id="qa-voice">${svgIcon("mic", 16)}<span>Dictar</span></button>
         <button type="button" class="sheet-close" id="qa-close" aria-label="Cerrar">✕</button>
       </div>
     </div>
@@ -194,18 +232,26 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
         <option value="__other__">Otra fecha…</option>
       </select></div>
     </div>
-    <div class="qa-chips" id="qa-chips"></div>
+    <div class="qa-chips qa-only-expense" id="qa-chips"></div>
 
-    <div class="qa-cats" id="qa-cats" role="group" aria-label="Categoría"></div>
+    <div class="qa-cats qa-not-transfer" id="qa-cats" role="group" aria-label="Categoría"></div>
     <div class="qa-hidden" aria-hidden="true">
-      <select id="qa-category"><option value="">Sin categoría</option>${categories.map((c) => `<option value="${c.id}">${escapeHtml(categoryLabel(c))}</option>`).join("")}</select>
+      <select id="qa-category">${catOpts(categories)}</select>
+      <select id="qa-category-in">${catOpts(incomeCategories)}</select>
     </div>
 
-    <div class="qa-meta">
-      <div class="qa-account">
-        <select id="qa-account" aria-label="Cuenta">${accounts.map((a) => `<option value="${a.id}">${escapeHtml(accountPickerLabel(a))}</option>`).join("")}</select>
-      </div>
+    <div class="qa-meta qa-only-expense">
+      <div class="qa-account"><select id="qa-account" aria-label="Cuenta">${opts(accounts)}</select></div>
       <button type="button" class="qa-split" id="qa-split">${svgIcon("users", 16)}<span>Repartir</span></button>
+    </div>
+    <div class="qa-meta qa-only-income">
+      <div class="qa-account"><select id="qa-account-in" aria-label="Cuenta donde entra">${opts(incomeAccounts)}</select></div>
+    </div>
+    <div class="qa-transfer qa-only-transfer">
+      <div class="qa-tr-row"><span class="qa-tr-label">Desde</span><div class="qa-account"><select id="qa-from" aria-label="Cuenta de origen">${opts(transferAccounts)}</select></div>
+        <button type="button" class="qa-swap" id="qa-swap" aria-label="Intercambiar cuentas">⇅</button></div>
+      <div class="qa-tr-row qa-tr-to"><span class="qa-tr-label">Hacia</span><div class="qa-account"><select id="qa-to" aria-label="Cuenta de destino">${opts(transferAccounts)}</select></div></div>
+      <div class="qa-tr-info" id="qa-tr-info"></div>
     </div>
 
     <div class="qa-keypad" id="qa-keypad">
@@ -224,6 +270,10 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   const $ = (sel) => sheet.querySelector(sel);
   const accSel = $("#qa-account");
   const catSel = $("#qa-category");
+  const incAccSel = $("#qa-account-in");
+  const incCatSel = $("#qa-category-in");
+  const fromSel = $("#qa-from");
+  const toSel = $("#qa-to");
   const merchantInput = $("#qa-merchant");
   const setSelect = (sel, value) => {
     if (value === null || value === undefined || ![...sel.options].some((o) => o.value === String(value))) return false;
@@ -231,6 +281,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     sel.dispatchEvent(new Event("change", { bubbles: true })); // refresca el botón del menú
     return true;
   };
+  const num = (sel) => (sel.value ? parseInt(sel.value, 10) : null);
 
   // ---------- Monto ----------
   const amountCents = () => Money.toCents(state.amount || "0");
@@ -239,6 +290,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     const intText = (int || "0").replace(/\B(?=(\d{3})+(?!\d))/g, ",");
     $("#qa-amount-val").textContent = state.amount.includes(".") ? `${intText}.${dec || ""}` : intText;
     $("#qa-amount").classList.toggle("empty", !state.amount);
+    drawTransferInfo();
   }
   function pressKey(k) {
     let a = state.amount;
@@ -255,13 +307,22 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   sheet.querySelectorAll(".qa-key").forEach((btn) => btn.addEventListener("click", () => pressKey(btn.dataset.key)));
   // Tocar el monto regresa al teclado de números (cierra el teclado de letras)
   $("#qa-amount").addEventListener("click", () => merchantInput.blur());
-  drawAmount();
 
   // ---------- Sugerencias por historial ----------
   let applying = false;
   async function applyHabit(text) {
-    const hit = habits.find(text);
+    if (state.type === "transfer") return;
     applying = true;
+    if (state.type === "income") {
+      // Ingreso: solo la categoría (tu historial de ingresos o las reglas de la categoría)
+      if (!state.incomeCatTouched) {
+        const catId = await suggestCategoryFor(text, habits, "income");
+        if (catId) setSelect(incCatSel, catId);
+      }
+      applying = false;
+      return;
+    }
+    const hit = habits.find(text);
     if (hit && !state.accountTouched) setSelect(accSel, validAccount(hit.accountId));
     if (!state.categoryTouched) {
       const catId = await suggestCategoryFor(text, habits);
@@ -271,22 +332,31 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   }
   accSel.addEventListener("change", () => { if (!applying) state.accountTouched = true; });
   catSel.addEventListener("change", () => { if (!applying) state.categoryTouched = true; drawCats(); });
+  incCatSel.addEventListener("change", () => { if (!applying) state.incomeCatTouched = true; drawCats(); });
 
-  // ---------- Categoría con un toque ----------
+  // ---------- Categoría con un toque (gasto o ingreso) ----------
   // Primero las que más usas; sin historial, el orden de tus categorías. "Más" muestra todas.
-  const catById = new Map(categories.map((c) => [c.id, c]));
-  const ranked = [...habits.topCategoryIds.filter((id) => catById.has(id)), ...categories.map((c) => c.id).filter((id) => !habits.topCategoryIds.includes(id))];
   const TOP_CATS = 6;
+  const kinds = {
+    expense: { sel: catSel, list: categories, top: habits.topCategoryIds, touch: () => { state.categoryTouched = true; } },
+    income: { sel: incCatSel, list: incomeCategories, top: habits.topIncomeCategoryIds, touch: () => { state.incomeCatTouched = true; } },
+  };
+  for (const k of Object.values(kinds)) {
+    k.byId = new Map(k.list.map((c) => [c.id, c]));
+    k.ranked = [...k.top.filter((id) => k.byId.has(id)), ...k.list.map((c) => c.id).filter((id) => !k.top.includes(id))];
+  }
   let catsExpanded = false;
   function drawCats() {
     const box = $("#qa-cats");
-    const current = catSel.value ? parseInt(catSel.value, 10) : null;
-    let ids = catsExpanded ? ranked : ranked.slice(0, TOP_CATS);
-    if (current && !ids.includes(current)) ids = [current, ...ids]; // la elegida siempre visible
+    const k = kinds[state.type];
     box.innerHTML = "";
+    if (!k) return;
+    const current = num(k.sel);
+    let ids = catsExpanded ? k.ranked : k.ranked.slice(0, TOP_CATS);
+    if (current && !ids.includes(current)) ids = [current, ...ids]; // la elegida siempre visible
     box.classList.toggle("expanded", catsExpanded);
     for (const id of ids) {
-      const c = catById.get(id);
+      const c = k.byId.get(id);
       if (!c) continue;
       const on = id === current;
       const chip = el("button", { type: "button", class: `chip qa-cat${on ? " active" : ""}`, "aria-pressed": on ? "true" : "false" }, [
@@ -294,14 +364,14 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
         el("span", { class: "qa-cat-name" }, c.name),
       ]);
       chip.addEventListener("click", () => {
-        state.categoryTouched = true;
+        k.touch();
         catsExpanded = false;
-        setSelect(catSel, on ? "" : id); // tocar la elegida la quita (Sin categoría)
+        setSelect(k.sel, on ? "" : id); // tocar la elegida la quita (Sin categoría)
         drawCats();
       });
       box.appendChild(chip);
     }
-    if (ranked.length > TOP_CATS) {
+    if (k.ranked.length > TOP_CATS) {
       const more = el("button", { type: "button", class: "chip qa-cat qa-cat-more" }, catsExpanded ? "Menos" : "Más…");
       more.addEventListener("click", () => { catsExpanded = !catsExpanded; drawCats(); });
       box.appendChild(more);
@@ -326,6 +396,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     }
   }
   merchantInput.addEventListener("input", () => {
+    if (state.type !== "expense") return;
     drawChips();
     if (habits.list.some((e) => e.key === qaNorm(merchantInput.value))) applyHabit(merchantInput.value);
   });
@@ -341,14 +412,110 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   merchantInput.addEventListener("blur", () => setTyping(false));
   merchantInput.addEventListener("keydown", (e) => { if (e.key === "Enter") merchantInput.blur(); });
 
+  // ---------- Transferencia: origen y destino ----------
+  // Nunca la misma cuenta: al elegir en un lado la que está en el otro, se intercambian
+  let lastFrom = null;
+  let lastTo = null;
+  const otherThan = (id) => transferAccounts.find((a) => a.id !== id)?.id ?? null;
+  function syncPair(changed) {
+    if (num(fromSel) === num(toSel)) {
+      if (changed === "from") setSelect(toSel, lastFrom !== num(fromSel) && lastFrom !== null ? lastFrom : otherThan(num(fromSel)));
+      else setSelect(fromSel, lastTo !== num(toSel) && lastTo !== null ? lastTo : otherThan(num(toSel)));
+    }
+    lastFrom = num(fromSel);
+    lastTo = num(toSel);
+    drawTransferInfo();
+  }
+  fromSel.addEventListener("change", () => { if (!applying) syncPair("from"); });
+  toSel.addEventListener("change", () => { if (!applying) syncPair("to"); });
+  $("#qa-swap").addEventListener("click", () => {
+    const f = num(fromSel);
+    const t = num(toSel);
+    applying = true;
+    setSelect(fromSel, t);
+    setSelect(toSel, f);
+    applying = false;
+    syncPair("swap");
+  });
+  // Saldo de la cuenta de origen y cómo quedaría (mismo cálculo que el formulario completo)
+  function drawTransferInfo() {
+    const box = $("#qa-tr-info");
+    if (!box || state.type !== "transfer") return;
+    box.innerHTML = "";
+    if (transferAccounts.length < 2) {
+      box.appendChild(el("div", { class: "tr-warn" }, "Necesitas al menos dos cuentas para transferir."));
+      return;
+    }
+    const acc = transferAccounts.find((a) => a.id === num(fromSel));
+    if (!acc) return;
+    const isCredit = acc.type === "credit" && typeof creditInfo === "function";
+    const current = isCredit ? creditInfo(acc).available : acc.balanceCents;
+    const after = current - amountCents();
+    box.appendChild(el("div", { class: `tr-line tr-after${after < 0 ? " neg" : ""}` }, [
+      el("span", {}, `En ${acc.name} te quedaría`),
+      el("strong", {}, Money.format(after)),
+    ]));
+    if (after < 0) box.appendChild(el("div", { class: "tr-warn" }, "Esta transferencia dejaría la cuenta en negativo."));
+  }
+
   // Valores iniciales: cuenta de la captura, o la del comercio, o la última que usaste
   applying = true;
   setSelect(accSel, validAccount(prefill?.accountId) || validAccount(habits.lastAccountId) || accounts[0].id);
   if (prefill?.categoryId) setSelect(catSel, prefill.categoryId);
+  if (incomeAccounts.length) setSelect(incAccSel, validIncome(habits.lastIncomeAccountId) || incomeAccounts[0].id);
+  // Transferencia: el último par que usaste; si no hay, tu cuenta habitual hacia otra
+  const lt = habits.lastTransfer;
+  const pairOk = lt && validTransfer(lt.accountId) && validTransfer(lt.toAccountId) && lt.accountId !== lt.toAccountId;
+  const from0 = pairOk ? lt.accountId : validTransfer(habits.lastAccountId) || transferAccounts[0].id;
+  setSelect(fromSel, from0);
+  setSelect(toSel, pairOk ? lt.toAccountId : otherThan(from0) ?? from0);
+  lastFrom = num(fromSel);
+  lastTo = num(toSel);
   applying = false;
   if (merchantInput.value.trim()) await applyHabit(merchantInput.value);
+  drawAmount();
   drawChips();
   drawCats();
+
+  // ---------- Tipo de movimiento (sin salir de la hoja) ----------
+  const TITLES = { expense: "Nuevo gasto", income: "Nuevo ingreso", transfer: "Nueva transferencia" };
+  const PLACEHOLDERS = { expense: "¿En dónde? (opcional)", income: "¿De dónde? (opcional)", transfer: "Descripción (opcional)" };
+  function setType(type) {
+    if (type === state.type) return;
+    state.type = type;
+    catsExpanded = false;
+    sheet.classList.remove("qa-is-expense", "qa-is-income", "qa-is-transfer");
+    sheet.classList.add(`qa-is-${type}`);
+    sheet.querySelectorAll(".qa-type button").forEach((b) => b.classList.toggle("active", b.dataset.type === type));
+    $("#qa-title").textContent = TITLES[type];
+    merchantInput.placeholder = PLACEHOLDERS[type];
+    if (type === "expense") drawChips();
+    drawCats();
+    drawTransferInfo();
+  }
+  sheet.querySelectorAll(".qa-type button").forEach((btn) => btn.addEventListener("click", () => setType(btn.dataset.type)));
+
+  // ---------- Pasar al formulario completo ----------
+  const currentPrefill = (extra = {}) => {
+    const desc = merchantInput.value.trim();
+    const base = { amountCents: amountCents(), date: state.date, source: prefill?.source || "manual" };
+    if (state.type === "income") return { ...base, type: "income", merchant: desc, accountId: num(incAccSel), categoryId: num(incCatSel), ...extra };
+    if (state.type === "transfer") return { ...base, type: "transfer", note: desc, accountId: num(fromSel), toAccountId: num(toSel), ...extra };
+    return { ...base, type: "expense", merchant: desc, accountId: num(accSel), categoryId: num(catSel), ...extra };
+  };
+  const openFull = (extra) => {
+    close();
+    openTransactionSheet({ prefill: currentPrefill(extra), onSaved });
+  };
+  $("#qa-more").addEventListener("click", () => openFull());
+  $("#qa-split").addEventListener("click", () => openFull({ splitOpen: true }));
+  $("#qa-date").addEventListener("change", (e) => {
+    if (e.target.value === "__other__") openFull();
+    else state.date = e.target.value;
+  });
+  $("#qa-close").addEventListener("click", close);
+  $("#qa-capture").addEventListener("click", () => { close(); pickCaptureImage(); });
+  $("#qa-voice").addEventListener("click", () => { close(); openVoiceSheet(); });
 
   // Con teclado físico (iPad o computadora) también se escribe el monto directo
   const onKey = (e) => {
@@ -363,36 +530,6 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   };
   document.addEventListener("keydown", onKey);
 
-  // ---------- Pasar al formulario completo ----------
-  const currentPrefill = (extra = {}) => ({
-    type: "expense",
-    amountCents: amountCents(),
-    merchant: merchantInput.value.trim(),
-    date: state.date,
-    accountId: parseInt(accSel.value, 10),
-    categoryId: catSel.value ? parseInt(catSel.value, 10) : null,
-    source: prefill?.source || "manual",
-    ...extra,
-  });
-  const openFull = (extra) => {
-    close();
-    openTransactionSheet({ prefill: currentPrefill(extra), onSaved });
-  };
-  $("#qa-more").addEventListener("click", () => openFull());
-  $("#qa-split").addEventListener("click", () => openFull({ splitOpen: true }));
-  sheet.querySelectorAll(".qa-type button").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      if (btn.dataset.type !== "expense") openFull({ type: btn.dataset.type, accountId: null, categoryId: null });
-    })
-  );
-  $("#qa-date").addEventListener("change", (e) => {
-    if (e.target.value === "__other__") openFull();
-    else state.date = e.target.value;
-  });
-  $("#qa-close").addEventListener("click", close);
-  $("#qa-capture").addEventListener("click", () => { close(); pickCaptureImage(); });
-  $("#qa-voice").addEventListener("click", () => { close(); openVoiceSheet(); });
-
   // ---------- Guardar ----------
   let saving = false;
   $("#qa-save").addEventListener("click", async () => {
@@ -405,16 +542,9 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
       $("#qa-amount").classList.add("shake");
       return;
     }
-    saving = true;
-    const merchant = merchantInput.value.trim();
-    await saveTransactionWithBalances({
-      type: "expense",
+    const desc = merchantInput.value.trim();
+    const common = {
       amountCents: amount,
-      accountId: parseInt(accSel.value, 10),
-      toAccountId: null,
-      categoryId: catSel.value ? parseInt(catSel.value, 10) : null,
-      merchant,
-      note: "",
       date: state.date,
       isRecurring: false,
       recurringDay: null,
@@ -422,8 +552,28 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
       pendingSplit: false,
       source: prefill?.source || "manual",
       createdAt: new Date().toISOString(),
-    });
-    toast(`Guardado · ${Money.format(amount)}${merchant ? ` en ${merchant}` : ""}`, "success");
+    };
+    let record;
+    let msg;
+    if (state.type === "income") {
+      if (!incAccSel.value) { toast("Necesitas una cuenta que no sea tarjeta de crédito para recibir ingresos", "error"); return; }
+      record = { ...common, type: "income", accountId: num(incAccSel), toAccountId: null, categoryId: num(incCatSel), merchant: desc, note: "" };
+      msg = `Ingreso guardado · ${Money.format(amount)}${desc ? ` de ${desc}` : ""}`;
+    } else if (state.type === "transfer") {
+      const from = num(fromSel);
+      const to = num(toSel);
+      if (transferAccounts.length < 2 || !from || !to) { toast("Necesitas al menos dos cuentas para transferir", "error"); return; }
+      if (from === to) { toast("Elige dos cuentas distintas", "error"); return; }
+      record = { ...common, type: "transfer", accountId: from, toAccountId: to, categoryId: null, merchant: "", note: desc };
+      const name = (id) => transferAccounts.find((a) => a.id === id)?.name || "";
+      msg = `Transferencia guardada · ${Money.format(amount)} de ${name(from)} a ${name(to)}`;
+    } else {
+      record = { ...common, type: "expense", accountId: num(accSel), toAccountId: null, categoryId: num(catSel), merchant: desc, note: "" };
+      msg = `Guardado · ${Money.format(amount)}${desc ? ` en ${desc}` : ""}`;
+    }
+    saving = true;
+    await saveTransactionWithBalances(record);
+    toast(msg, "success");
     close();
     if (onSaved) onSaved();
   });

@@ -1645,3 +1645,21 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
 .month-summary .ms-empty { font-size: 17px; font-weight: 700; margin: 4px 0 2px; }
 .month-summary .ms-hint { font-size: 12px; color: var(--text-dim); margin-top: 6px; }
 .month-summary .ms-label .hero-go { font-size: 18px; margin-left: 2px; }
+
+/* Registro rápido: cada tipo muestra solo sus campos */
+.qa-sheet:not(.qa-is-expense) .qa-only-expense,
+.qa-sheet:not(.qa-is-income) .qa-only-income,
+.qa-sheet:not(.qa-is-transfer) .qa-only-transfer,
+.qa-sheet.qa-is-transfer .qa-not-transfer { display: none !important; }
+.qa-transfer { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.qa-tr-row { display: flex; align-items: center; gap: 8px; }
+.qa-tr-label { flex: 0 0 48px; font-size: 13px; font-weight: 600; color: var(--text-dim); }
+.qa-swap { flex: 0 0 auto; width: 48px; height: 48px; border-radius: 12px; background: var(--field); color: var(--accent); font-size: 20px; font-weight: 700; }
+.qa-tr-to .qa-account { margin-right: 56px; }
+.qa-tr-info { font-size: 13px; display: flex; flex-direction: column; gap: 2px; min-height: 18px; }
+@media (max-height: 740px) {
+  .qa-transfer { margin-top: 6px; gap: 6px; }
+  .qa-transfer .fsel-btn, .qa-swap { height: 42px; }
+  .qa-swap { width: 42px; }
+  .qa-tr-to .qa-account { margin-right: 50px; }
+}
