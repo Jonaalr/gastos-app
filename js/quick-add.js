@@ -254,7 +254,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     <div class="cap-hints qa-only-expense" id="cap-hints" hidden></div>
     <div class="qa-chips qa-only-expense" id="qa-chips"></div>
 
-    <div class="qa-cats qa-not-transfer" id="qa-cats" role="group" aria-label="Categoría"><div class="qa-cats-row" id="qa-cats-row"></div><button type="button" class="chip qa-cat qa-cat-more" id="qa-cat-more" aria-haspopup="dialog">＋ Más</button></div>
+    <div class="qa-cats qa-not-transfer" id="qa-cats" role="group" aria-label="Categoría"><button type="button" class="chip qa-cat qa-cat-more" id="qa-cat-more" aria-haspopup="dialog">＋ Más</button></div>
     <div class="qa-hidden" aria-hidden="true">
       <select id="qa-category">${catOpts(categories)}</select>
       <select id="qa-category-in">${catOpts(incomeCategories)}</select>
@@ -432,16 +432,17 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     k.byId = new Map(k.list.map((c) => [c.id, c]));
     k.ranked = [...k.top.filter((id) => k.byId.has(id)), ...k.list.map((c) => c.id).filter((id) => !k.top.includes(id))];
   }
-  function drawCats(reveal) {
-    const box = $("#qa-cats-row");
+  const TOP_CATS = 5;
+  function drawCats() {
+    const box = $("#qa-cats");
     const moreBtn = $("#qa-cat-more");
     const k = kinds[state.type];
-    const keepLeft = box.scrollLeft;
-    box.innerHTML = "";
+    box.querySelectorAll(".qa-cat:not(.qa-cat-more)").forEach((n) => n.remove());
     if (!k) return;
     const current = num(k.sel);
-    let activeChip = null;
-    for (const id of k.ranked) {
+    let ids = k.ranked.slice(0, TOP_CATS);
+    if (current && !ids.includes(current)) ids = [current, ...ids]; // la elegida siempre visible
+    for (const id of ids) {
       const c = k.byId.get(id);
       if (!c) continue;
       const on = id === current;
@@ -453,16 +454,10 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
         k.touch();
         setSelect(k.sel, on ? "" : id); // tocar la elegida la quita (Sin categoría)
       });
-      if (on) activeChip = chip;
-      box.appendChild(chip);
+      box.insertBefore(chip, moreBtn);
     }
     moreBtn.hidden = !k.ranked.length;
     moreBtn.onclick = () => openCatPicker(k);
-    box.scrollLeft = keepLeft; // redibujar no debe mover la fila
-    if (reveal && activeChip) {
-      const r = activeChip.getBoundingClientRect(), br = box.getBoundingClientRect();
-      if (r.left < br.left + 18 || r.right > br.right - 18) box.scrollLeft += r.left - br.left - 18;
-    }
   }
 
   // Ventana con todas las categorías; al elegir una vuelve al registro rápido con ella marcada.
@@ -475,7 +470,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
       k.touch();
       setSelect(k.sel, id === null ? "" : id);
       close();
-      drawCats(true);
+      drawCats();
     };
     popup.appendChild(el("div", { class: "catpick-head" }, [
       el("div", { class: "catpick-title" }, "Categorías"),
@@ -502,23 +497,10 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     list.querySelector(".active")?.scrollIntoView({ block: "center" });
   }
 
+  // La fila de comercios frecuentes ya no se muestra (solo categorías); escribir el comercio sigue sugiriendo categoría y cuenta.
   function drawChips() {
     const box = $("#qa-chips");
-    const typed = qaNorm(merchantInput.value);
-    const matches = (typed ? habits.list.filter((e) => e.key.includes(typed) && e.key !== typed) : habits.list).slice(0, 10);
-    box.innerHTML = "";
-    box.style.display = matches.length ? "flex" : "none";
-    for (const e of matches) {
-      const chip = el("button", { type: "button", class: "chip qa-chip" }, e.name);
-      chip.addEventListener("click", () => {
-        merchantInput.value = e.name;
-        merchantInput.blur();
-        confirmField("merchant");
-        applyHabit(e.name);
-        drawChips();
-      });
-      box.appendChild(chip);
-    }
+    if (box) { box.innerHTML = ""; box.style.display = "none"; }
   }
   merchantInput.addEventListener("input", () => {
     confirmField("merchant");
@@ -616,7 +598,6 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     $("#qa-title").textContent = TITLES[type];
     merchantInput.placeholder = PLACEHOLDERS[type];
     if (type === "expense") drawChips();
-    $("#qa-cats-row").scrollLeft = 0;
     drawCats();
     drawTransferInfo();
     refreshDup();
