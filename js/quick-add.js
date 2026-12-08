@@ -141,7 +141,9 @@ function liftSheetAboveKeyboard(backdrop, sheet) {
 
 /**
  * Abre el registro rápido.
- * prefill: { amountCents, merchant, date, accountId, categoryId, source, notice } (captura o dictado)
+ * prefill: { amountCents, merchant, date, accountId, categoryId, source, notice, capture } (captura o dictado)
+ * capture (solo capturas): { amountStatus, candidates, merchantStatus, dateSource, dateNote, bankName } para marcar
+ * lo leído, lo estimado y lo pendiente, y ofrecer los importes posibles.
  */
 async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   const allAccounts = (await DB.getAll("accounts")).filter((a) => !a.archived);
@@ -176,6 +178,19 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   if (prefill?.amountCents) {
     state.amount = (prefill.amountCents / 100).toFixed(2).replace(/\.00$/, "");
   }
+  // Captura: qué se leyó bien, qué es estimado y qué falta (para marcarlo y pedir que lo confirmes)
+  const cap = prefill?.capture || null;
+  const capFields = cap
+    ? {
+        amount: cap.amountStatus === "ok" ? ["ok", "Importe leído"] : ["pend", "Elige el importe"],
+        date: cap.dateSource === "text" ? ["ok", "Fecha leída"] : ["est", cap.dateNote],
+        merchant: cap.merchantStatus === "ok" ? ["ok", "Comercio leído"] : cap.merchantStatus === "guess" ? ["est", "Comercio dudoso: revísalo"] : ["pend", "Comercio sin leer"],
+        account: validAccount(prefill?.accountId) ? ["ok", `Cuenta de ${cap.bankName || "la captura"}`] : ["est", "Cuenta sugerida: revísala"],
+      }
+    : null;
+  const CONFIRMED = { amount: "Importe confirmado", date: "Fecha confirmada", merchant: "Comercio confirmado", account: "Cuenta confirmada" };
+  const capCands = cap && ((cap.candidates || []).length > 1 || cap.amountStatus === "pick") ? cap.candidates : [];
+  let dupTxs = null; // gastos ya guardados, para avisar si esta captura parece repetida
 
   const backdrop = el("div", { class: "sheet-backdrop" });
   const sheet = el("div", { class: "sheet qa-sheet qa-is-expense" });
@@ -215,7 +230,9 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
         <button type="button" class="sheet-close" id="qa-close" aria-label="Cerrar">✕</button>
       </div>
     </div>
-    ${prefill?.notice ? `<div class="capture-notice">${escapeHtml(prefill.notice)}</div>` : ""}
+    ${prefill?.notice ? `<div class="capture-notice${capFields ? " qa-only-expense" : ""}">${escapeHtml(prefill.notice)}${capFields ? `<div class="cap-pills" id="cap-pills"></div>` : ""}</div>` : ""}
+
+    <div class="cap-dup qa-only-expense" id="cap-dup" hidden></div>
 
     <div class="segmented qa-type">
       <button type="button" class="active" data-type="expense">Gasto</button>
@@ -224,6 +241,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     </div>
 
     <div class="qa-amount" id="qa-amount" aria-live="polite"><span class="qa-cur">$</span><span id="qa-amount-val">0</span></div>
+    ${capCands.length ? `<div class="cap-cands qa-only-expense" id="cap-cands"><span class="cap-cands-label">${cap.amountStatus === "pick" ? "¿Cuál es el importe?" : "Otros importes:"}</span>${capCands.map((c) => `<button type="button" class="cap-cand" data-cents="${c.cents}">${Money.format(c.cents)}${c.label ? `<small>${escapeHtml(c.label)}</small>` : ""}</button>`).join("")}</div>` : ""}
 
     <div class="qa-where">
       <input type="text" id="qa-merchant" placeholder="¿En dónde? (opcional)" autocomplete="off" autocapitalize="words" value="${escapeHtml(prefill?.merchant || "")}">
@@ -290,7 +308,9 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     const intText = (int || "0").replace(/\B(?=(\d{3})+(?!\d))/g, ",");
     $("#qa-amount-val").textContent = state.amount.includes(".") ? `${intText}.${dec || ""}` : intText;
     $("#qa-amount").classList.toggle("empty", !state.amount);
+    sheet.querySelectorAll(".cap-cand").forEach((b) => b.classList.toggle("active", parseInt(b.dataset.cents, 10) === amountCents()));
     drawTransferInfo();
+    refreshDup();
   }
   function pressKey(k) {
     let a = state.amount;
@@ -302,11 +322,64 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     } else if (a === "0") a = k;
     else if (a.length < 7) a += k;
     state.amount = a;
+    confirmField("amount");
     drawAmount();
   }
   sheet.querySelectorAll(".qa-key").forEach((btn) => btn.addEventListener("click", () => pressKey(btn.dataset.key)));
   // Tocar el monto regresa al teclado de números (cierra el teclado de letras)
   $("#qa-amount").addEventListener("click", () => merchantInput.blur());
+
+  // ---------- Captura: lo leído, lo estimado y lo pendiente ----------
+  const FIELD_NAMES = { amount: "importe", date: "fecha", merchant: "comercio", account: "cuenta" };
+  function drawPills() {
+    const box = $("#cap-pills");
+    if (!box || !capFields) return;
+    const good = Object.keys(capFields).filter((k) => capFields[k][0] === "ok" && !capFields[k].confirmed);
+    const rest = Object.entries(capFields).filter(([k, v]) => v[0] !== "ok" || v.confirmed);
+    box.innerHTML = "";
+    if (good.length) {
+      const names = good.map((k) => (k === "account" && cap.bankName ? `cuenta de ${cap.bankName}` : FIELD_NAMES[k]));
+      box.appendChild(el("span", { class: "cap-pill ok", "data-group": "1" }, `Leído: ${names.join(", ")}`));
+    }
+    for (const [k, v] of rest) box.appendChild(el("span", { class: `cap-pill ${v[0]}`, "data-f": k }, v[1]));
+  }
+  const flagTarget = { amount: () => $("#qa-amount"), merchant: () => merchantInput, date: () => $(".qa-date"), account: () => $(".qa-meta .qa-account") };
+  if (capFields) {
+    for (const [k, [kind]] of Object.entries(capFields)) if (kind !== "ok") flagTarget[k]().classList.add(`qa-flag-${kind}`);
+    drawPills();
+  }
+  // El usuario tocó o corrigió ese dato: deja de estar «pendiente» o «estimado»
+  function confirmField(f) {
+    if (!capFields || !capFields[f] || capFields[f][0] === "ok") return;
+    capFields[f] = ["ok", CONFIRMED[f]];
+    capFields[f].confirmed = true;
+    drawPills();
+    flagTarget[f]().classList.remove("qa-flag-est", "qa-flag-pend");
+  }
+  sheet.querySelectorAll(".cap-cand").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      state.amount = (parseInt(btn.dataset.cents, 10) / 100).toFixed(2).replace(/\.00$/, "");
+      confirmField("amount");
+      drawAmount();
+    })
+  );
+
+  // ---------- Captura: aviso de posible duplicado (se puede guardar de todos modos) ----------
+  function refreshDup() {
+    const box = $("#cap-dup");
+    if (!box) return;
+    let hit = null;
+    if (dupTxs && state.type === "expense" && amountCents() > 0) {
+      hit = findCaptureDuplicate({ amountCents: amountCents(), accountId: num(accSel), date: state.date, merchant: merchantInput.value }, dupTxs);
+    }
+    box.hidden = !hit;
+    $("#qa-save").textContent = hit ? "Guardar de todos modos" : "Guardar";
+    if (!hit) return;
+    box.innerHTML = `<strong>${hit.level === "alta" ? "Parece que ya registraste este gasto" : "Podría estar repetido"}</strong>
+      <span>Se parece a: ${escapeHtml(describeCaptureTx(hit.tx, allAccounts))}</span>
+      <small>${escapeHtml(captureDupText(hit))}. Si es otra compra, guárdalo igual.</small>`;
+  }
+  if (prefill?.source === "ocr") DB.getAll("transactions").then((list) => { dupTxs = list; refreshDup(); });
 
   // ---------- Sugerencias por historial ----------
   let applying = false;
@@ -330,7 +403,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     }
     applying = false;
   }
-  accSel.addEventListener("change", () => { if (!applying) state.accountTouched = true; });
+  accSel.addEventListener("change", () => { if (!applying) { state.accountTouched = true; confirmField("account"); } refreshDup(); });
   catSel.addEventListener("change", () => { if (!applying) state.categoryTouched = true; drawCats(); });
   incCatSel.addEventListener("change", () => { if (!applying) state.incomeCatTouched = true; drawCats(); });
 
@@ -389,6 +462,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
       chip.addEventListener("click", () => {
         merchantInput.value = e.name;
         merchantInput.blur();
+        confirmField("merchant");
         applyHabit(e.name);
         drawChips();
       });
@@ -396,6 +470,8 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     }
   }
   merchantInput.addEventListener("input", () => {
+    confirmField("merchant");
+    refreshDup();
     if (state.type !== "expense") return;
     drawChips();
     if (habits.list.some((e) => e.key === qaNorm(merchantInput.value))) applyHabit(merchantInput.value);
@@ -492,6 +568,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     if (type === "expense") drawChips();
     drawCats();
     drawTransferInfo();
+    refreshDup();
   }
   sheet.querySelectorAll(".qa-type button").forEach((btn) => btn.addEventListener("click", () => setType(btn.dataset.type)));
 
@@ -511,7 +588,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   $("#qa-split").addEventListener("click", () => openFull({ splitOpen: true }));
   $("#qa-date").addEventListener("change", (e) => {
     if (e.target.value === "__other__") openFull();
-    else state.date = e.target.value;
+    else { state.date = e.target.value; confirmField("date"); refreshDup(); }
   });
   $("#qa-close").addEventListener("click", close);
   $("#qa-capture").addEventListener("click", () => { close(); pickCaptureImage(); });

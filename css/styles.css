@@ -1430,7 +1430,8 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
   padding: 10px;
   margin-bottom: 10px;
 }
-.cr-row.off { opacity: 0.5; }
+/* Una fila sin marcar se atenúa, pero sus avisos (duplicado, importes a elegir) se leen con claridad */
+.cr-row.off .cr-merchant, .cr-row.off .cr-amount:not(.flag-pend), .cr-row.off .cr-bottom, .cr-row.off .cr-meta input { opacity: 0.55; }
 .cr-top { display: flex; align-items: center; gap: 8px; }
 .cr-top input[type="checkbox"] { width: 20px; height: 20px; flex: 0 0 auto; accent-color: var(--accent); }
 .cr-row input[type="text"],
@@ -1453,8 +1454,60 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
 .cr-bottom .fsel-btn { height: 42px; font-size: 14px; padding: 0 10px; }
 .cr-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
 .cr-meta input[type="date"] { height: 36px; font-size: 14px; flex: 0 0 150px; width: 150px; }
-.cr-dup { font-size: 12px; font-weight: 600; color: var(--warn); }
-:root[data-theme="light"] .cr-dup { color: #b45309; }
+/* Capturas: lo leído / estimado / pendiente, importes posibles y aviso de duplicado */
+.cap-pills { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.cap-pills:empty { display: none; }
+.cap-pill { font-size: 12px; font-weight: 600; line-height: 1.25; padding: 2px 9px; border-radius: 999px; }
+.cap-pill.ok { background: var(--bg-card); color: var(--accent); }
+.cap-pill.est { background: rgba(245, 158, 11, 0.18); color: var(--warn); }
+.cap-pill.pend { background: transparent; border: 1px dashed var(--warn); color: var(--warn); }
+:root[data-theme="light"] .cap-pill.est, :root[data-theme="light"] .cap-pill.pend { color: #b45309; }
+:root[data-theme="light"] .cap-pill.pend { border-color: #b45309; }
+.qa-flag-est { outline: 1.5px solid var(--warn); outline-offset: 1px; border-radius: 12px; }
+.qa-flag-pend { outline: 1.5px dashed var(--warn); outline-offset: 1px; border-radius: 12px; }
+:root[data-theme="light"] .qa-flag-est, :root[data-theme="light"] .qa-flag-pend { outline-color: #b45309; }
+.cap-cands { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; margin: -4px 0 10px; }
+.cap-cands-label, .cr-cands-label { font-size: 12px; font-weight: 600; color: var(--text-dim); }
+.cap-cand {
+  display: inline-flex; align-items: baseline; gap: 5px;
+  padding: 6px 12px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--field); color: var(--text);
+  font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums;
+  touch-action: manipulation;
+}
+.cap-cand small { font-size: 11px; font-weight: 600; color: var(--text-dim); }
+.cap-cand.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.cap-cand.active small { color: #fff; opacity: 0.85; }
+.cap-dup, .cr-dupbox .cr-dup {
+  display: flex; flex-direction: column; gap: 2px;
+  font-size: 13px; color: var(--text);
+}
+.cap-dup {
+  margin: 0 0 12px; padding: 8px 12px; border-radius: 14px;
+  border: 1px solid var(--warn); background: rgba(245, 158, 11, 0.12);
+}
+.cap-dup strong, .cr-dup strong { color: var(--warn); font-weight: 700; }
+:root[data-theme="light"] .cap-dup { border-color: #b45309; }
+:root[data-theme="light"] .cap-dup strong, :root[data-theme="light"] .cr-dup strong { color: #b45309; }
+.cap-dup small, .cr-dup small { font-size: 12px; color: var(--text-dim); }
+.cr-cands { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.cr-cands:empty { display: none; }
+.cr-row .cap-cand { padding: 4px 10px; font-size: 14px; }
+.cr-row .flag-est { outline: 1.5px solid var(--warn); outline-offset: 0; }
+.cr-row .flag-pend { outline: 1.5px dashed var(--warn); outline-offset: 0; }
+:root[data-theme="light"] .cr-row .flag-est, :root[data-theme="light"] .cr-row .flag-pend { outline-color: #b45309; }
+.cr-est { flex: 1; min-width: 0; text-align: right; font-size: 12px; font-weight: 600; color: var(--warn); }
+:root[data-theme="light"] .cr-est { color: #b45309; }
+.cr-dupbox { margin-top: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--warn); background: rgba(245, 158, 11, 0.12); }
+.cr-dupbox[hidden] { display: none; }
+:root[data-theme="light"] .cr-dupbox { border-color: #b45309; }
+.cr-force {
+  margin-top: 8px; width: 100%; height: 38px; border-radius: 10px;
+  background: var(--field); color: var(--text); border: 1px solid var(--border);
+  font-size: 14px; font-weight: 600;
+}
+.cr-force.on { background: var(--accent-dim); color: var(--accent); border-color: transparent; }
+.cap-dup[hidden] { display: none; }
 
 /* ---------- Aviso mientras se leen las capturas ---------- */
 .capture-progress {
