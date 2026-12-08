@@ -27,6 +27,7 @@ function expenseAccounts(accounts) {
  *  - list: comercios ordenados por frecuencia y recencia, con su cuenta y categoría habituales
  *  - find(texto): el comercio del historial que corresponde a un texto (exacto o por inicio)
  *  - lastAccountId: la cuenta del último gasto que registraste tú (no importado)
+ *  - topCategoryIds: categorías de gasto que más usas (frecuencia con peso por recencia)
  */
 async function loadSpendingHabits() {
   const txs = await DB.getAll("transactions");
@@ -34,9 +35,14 @@ async function loadSpendingHabits() {
   const map = new Map();
   let lastAccountId = null;
   let lastStamp = "";
+  const catScore = new Map();
   for (const t of txs) {
     if (t.type !== "expense") continue;
     const manual = t.balanceApplied !== false;
+    if (t.categoryId && t.date) {
+      const age = DateUtil.daysBetween(t.date.slice(0, 10), today);
+      if (age <= 180 && age >= -1) catScore.set(t.categoryId, (catScore.get(t.categoryId) || 0) + 1 / (1 + Math.max(0, age) / 30));
+    }
     if (manual && !t.isRecurring && (t.createdAt || "") > lastStamp) {
       lastStamp = t.createdAt || "";
       lastAccountId = t.accountId;
@@ -74,7 +80,8 @@ async function loadSpendingHabits() {
     // "oxxo centro" -> "oxxo", o lo que llevas escrito -> el comercio que empieza igual
     return list.find((e) => e.key.length >= 3 && (k.startsWith(e.key) || e.key.startsWith(k))) || null;
   }
-  return { list, find, lastAccountId };
+  const topCategoryIds = [...catScore.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  return { list, find, lastAccountId, topCategoryIds };
 }
 
 /** Categoría sugerida para un comercio: primero tu historial, luego las reglas de la categoría */
@@ -181,7 +188,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     <div class="qa-amount" id="qa-amount" aria-live="polite"><span class="qa-cur">$</span><span id="qa-amount-val">0</span></div>
 
     <div class="qa-where">
-      <input type="text" id="qa-merchant" placeholder="¿En dónde? Ej. Oxxo" autocomplete="off" autocapitalize="words" value="${escapeHtml(prefill?.merchant || "")}">
+      <input type="text" id="qa-merchant" placeholder="¿En dónde? (opcional)" autocomplete="off" autocapitalize="words" value="${escapeHtml(prefill?.merchant || "")}">
       <div class="qa-date"><select id="qa-date" aria-label="Fecha">
         ${dateChoices.map(([iso, label]) => `<option value="${iso}" ${iso === state.date ? "selected" : ""}>${label}</option>`).join("")}
         <option value="__other__">Otra fecha…</option>
@@ -189,18 +196,17 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     </div>
     <div class="qa-chips" id="qa-chips"></div>
 
-    <div class="qa-fields">
-      <div class="form-group">
-        <label>Cuenta</label>
-        <select id="qa-account">${accounts.map((a) => `<option value="${a.id}">${escapeHtml(accountPickerLabel(a))}</option>`).join("")}</select>
-      </div>
-      <div class="form-group">
-        <label>Categoría</label>
-        <select id="qa-category"><option value="">Sin categoría</option>${categories.map((c) => `<option value="${c.id}">${escapeHtml(categoryLabel(c))}</option>`).join("")}</select>
-      </div>
+    <div class="qa-cats" id="qa-cats" role="group" aria-label="Categoría"></div>
+    <div class="qa-hidden" aria-hidden="true">
+      <select id="qa-category"><option value="">Sin categoría</option>${categories.map((c) => `<option value="${c.id}">${escapeHtml(categoryLabel(c))}</option>`).join("")}</select>
     </div>
 
-    <button type="button" class="qa-split" id="qa-split">${svgIcon("users", 16)}<span>Repartir con alguien</span></button>
+    <div class="qa-meta">
+      <div class="qa-account">
+        <select id="qa-account" aria-label="Cuenta">${accounts.map((a) => `<option value="${a.id}">${escapeHtml(accountPickerLabel(a))}</option>`).join("")}</select>
+      </div>
+      <button type="button" class="qa-split" id="qa-split">${svgIcon("users", 16)}<span>Repartir</span></button>
+    </div>
 
     <div class="qa-keypad" id="qa-keypad">
       ${["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "back"]
@@ -264,7 +270,43 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     applying = false;
   }
   accSel.addEventListener("change", () => { if (!applying) state.accountTouched = true; });
-  catSel.addEventListener("change", () => { if (!applying) state.categoryTouched = true; });
+  catSel.addEventListener("change", () => { if (!applying) state.categoryTouched = true; drawCats(); });
+
+  // ---------- Categoría con un toque ----------
+  // Primero las que más usas; sin historial, el orden de tus categorías. "Más" muestra todas.
+  const catById = new Map(categories.map((c) => [c.id, c]));
+  const ranked = [...habits.topCategoryIds.filter((id) => catById.has(id)), ...categories.map((c) => c.id).filter((id) => !habits.topCategoryIds.includes(id))];
+  const TOP_CATS = 6;
+  let catsExpanded = false;
+  function drawCats() {
+    const box = $("#qa-cats");
+    const current = catSel.value ? parseInt(catSel.value, 10) : null;
+    let ids = catsExpanded ? ranked : ranked.slice(0, TOP_CATS);
+    if (current && !ids.includes(current)) ids = [current, ...ids]; // la elegida siempre visible
+    box.innerHTML = "";
+    box.classList.toggle("expanded", catsExpanded);
+    for (const id of ids) {
+      const c = catById.get(id);
+      if (!c) continue;
+      const on = id === current;
+      const chip = el("button", { type: "button", class: `chip qa-cat${on ? " active" : ""}`, "aria-pressed": on ? "true" : "false" }, [
+        c.icon ? el("span", { class: "qa-cat-ico" }, c.icon) : null,
+        el("span", { class: "qa-cat-name" }, c.name),
+      ]);
+      chip.addEventListener("click", () => {
+        state.categoryTouched = true;
+        catsExpanded = false;
+        setSelect(catSel, on ? "" : id); // tocar la elegida la quita (Sin categoría)
+        drawCats();
+      });
+      box.appendChild(chip);
+    }
+    if (ranked.length > TOP_CATS) {
+      const more = el("button", { type: "button", class: "chip qa-cat qa-cat-more" }, catsExpanded ? "Menos" : "Más…");
+      more.addEventListener("click", () => { catsExpanded = !catsExpanded; drawCats(); });
+      box.appendChild(more);
+    }
+  }
 
   function drawChips() {
     const box = $("#qa-chips");
@@ -306,6 +348,20 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   applying = false;
   if (merchantInput.value.trim()) await applyHabit(merchantInput.value);
   drawChips();
+  drawCats();
+
+  // Con teclado físico (iPad o computadora) también se escribe el monto directo
+  const onKey = (e) => {
+    if (!document.body.contains(sheet)) return document.removeEventListener("keydown", onKey);
+    const tag = (e.target && e.target.tagName) || ""; // la tecla viene de un campo de texto: no es para el monto
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || document.querySelector(".fsel-backdrop")) return;
+    if (/^[0-9]$/.test(e.key) || e.key === ".") pressKey(e.key);
+    else if (e.key === "Backspace") pressKey("back");
+    else if (e.key === "Enter") $("#qa-save").click();
+    else return;
+    e.preventDefault();
+  };
+  document.addEventListener("keydown", onKey);
 
   // ---------- Pasar al formulario completo ----------
   const currentPrefill = (extra = {}) => ({

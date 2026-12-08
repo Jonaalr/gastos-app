@@ -1373,8 +1373,19 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--text);
 }
-.qa-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
-.qa-fields .form-group { margin-bottom: 0; min-width: 0; }
+/* Categoría con un toque: las más usadas en una fila; "Más…" despliega todas */
+.qa-cats { display: flex; gap: 6px; overflow-x: auto; margin: 10px -18px 0; padding: 0 18px 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.qa-cats::-webkit-scrollbar { display: none; }
+.qa-cats.expanded { flex-wrap: wrap; overflow: visible; margin: 10px 0 0; padding: 0; }
+.qa-cat { flex: 0 0 auto; margin: 0; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--text); }
+.qa-cat.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.qa-cat-ico { font-size: 15px; line-height: 1; }
+.qa-cat-more { color: var(--accent); font-weight: 600; }
+.qa-hidden { display: none; }
+/* Cuenta (la última que usaste) y Repartir en una sola fila */
+.qa-meta { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.qa-account { flex: 1; min-width: 0; }
+.qa-meta .qa-split { margin-top: 0; flex: 0 0 auto; height: 48px; padding: 0 12px; border-radius: 12px; background: var(--field); }
 .qa-keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 12px; }
 .qa-key {
   height: 46px;
@@ -1403,8 +1414,11 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
   .qa-sheet { padding-top: 14px; }
   .qa-header { margin-bottom: 8px; }
   .qa-keypad { gap: 5px; margin-top: 10px; }
-  .qa-fields { margin-top: 8px; }
-  .qa-fields .form-group label { display: none; }
+  .qa-meta { margin-top: 6px; }
+  .qa-cats { margin-top: 6px; }
+  .qa-meta .fsel-btn, .qa-meta .qa-split { height: 42px; }
+  .qa-where input, .qa-where .fsel-btn { height: 44px; }
+  .qa-key { height: 36px; }
   .qa-chips { margin-top: 8px; }
 }
 .qa-actions .btn-secondary { flex: 0 0 40%; white-space: nowrap; padding-left: 8px; padding-right: 8px; }
@@ -1522,7 +1536,6 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
   font-size: 14px; font-weight: 600;
 }
 .qa-typing .qa-split { display: none; }
-@media (max-height: 740px) { .qa-split { margin-top: 6px; } }
 .split-row .split-paid .split-paid-chk { width: 20px; height: 20px; flex: 0 0 20px; min-height: 0; display: block; }
 .split-paid span { line-height: 20px; }
 
