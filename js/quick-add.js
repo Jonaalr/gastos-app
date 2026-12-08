@@ -254,7 +254,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     <div class="cap-hints qa-only-expense" id="cap-hints" hidden></div>
     <div class="qa-chips qa-only-expense" id="qa-chips"></div>
 
-    <div class="qa-cats qa-not-transfer" id="qa-cats" role="group" aria-label="Categoría"></div>
+    <div class="qa-cats qa-not-transfer" id="qa-cats" role="group" aria-label="Categoría"><div class="qa-cats-row" id="qa-cats-row"></div><button type="button" class="chip qa-cat qa-cat-more" id="qa-cat-more" aria-haspopup="dialog">＋ Más</button></div>
     <div class="qa-hidden" aria-hidden="true">
       <select id="qa-category">${catOpts(categories)}</select>
       <select id="qa-category-in">${catOpts(incomeCategories)}</select>
@@ -433,7 +433,8 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     k.ranked = [...k.top.filter((id) => k.byId.has(id)), ...k.list.map((c) => c.id).filter((id) => !k.top.includes(id))];
   }
   function drawCats(reveal) {
-    const box = $("#qa-cats");
+    const box = $("#qa-cats-row");
+    const moreBtn = $("#qa-cat-more");
     const k = kinds[state.type];
     const keepLeft = box.scrollLeft;
     box.innerHTML = "";
@@ -455,11 +456,8 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
       if (on) activeChip = chip;
       box.appendChild(chip);
     }
-    if (k.ranked.length) {
-      const more = el("button", { type: "button", class: "chip qa-cat qa-cat-more", "aria-haspopup": "dialog" }, "＋ Más");
-      more.addEventListener("click", () => openCatPicker(k));
-      box.appendChild(more);
-    }
+    moreBtn.hidden = !k.ranked.length;
+    moreBtn.onclick = () => openCatPicker(k);
     box.scrollLeft = keepLeft; // redibujar no debe mover la fila
     if (reveal && activeChip) {
       const r = activeChip.getBoundingClientRect(), br = box.getBoundingClientRect();
@@ -618,7 +616,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     $("#qa-title").textContent = TITLES[type];
     merchantInput.placeholder = PLACEHOLDERS[type];
     if (type === "expense") drawChips();
-    $("#qa-cats").scrollLeft = 0;
+    $("#qa-cats-row").scrollLeft = 0;
     drawCats();
     drawTransferInfo();
     refreshDup();
