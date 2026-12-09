@@ -386,6 +386,14 @@ input, select, textarea {
   max-width: 85vw;
 }
 .toast.show { opacity: 1; transform: translateY(0); }
+#toast-bottom {
+  position: fixed; left: 0; right: 0; bottom: calc(86px + var(--safe-bottom));
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  z-index: 200; pointer-events: none;
+}
+.toast-action { pointer-events: auto; display: flex; align-items: center; gap: 14px; transform: translateY(8px); padding: 6px 6px 6px 16px; font-size: 14px; }
+.toast-btn { background: transparent; border: 0; color: #86efac; font-weight: 700; font-size: 14px; min-height: 40px; padding: 0 12px; border-radius: 8px; }
+.toast-btn:active { background: rgba(255,255,255,0.12); }
 .toast-error { border-color: var(--danger); }
 .toast-success { border-color: var(--accent); }
 
@@ -1762,3 +1770,34 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
 }
 /* Guardar deshabilitado (importe sin elegir) */
 #qa-save.is-blocked, #qa-save:disabled { opacity: 0.4; filter: saturate(0.4); pointer-events: none; }
+
+/* ---------- Eliminar movimiento: confirmación con detalle ---------- */
+.del-backdrop { z-index: 170; }
+.del-card { display: flex; align-items: center; gap: 12px; padding: 14px; margin: 4px 0 10px; border-radius: 14px; background: var(--bg-input, rgba(127,127,127,.12)); }
+.del-main { flex: 1; min-width: 0; }
+.del-title { font-weight: 700; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.del-meta { color: var(--text-dim); font-size: 13px; margin-top: 2px; }
+.del-amount { font-weight: 800; font-size: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.del-amount.expense { color: var(--expense); }
+.del-amount.income { color: var(--income); }
+.del-effects { list-style: none; margin: 0 0 6px; padding: 0 2px; color: var(--text-dim); font-size: 14px; line-height: 1.5; }
+.del-effects li::before { content: "• "; }
+.del-sheet .sheet-actions .btn { flex: 1; }
+.del-sheet #del-confirm:disabled { opacity: .6; }
+
+/* ---------- Editar un movimiento en la hoja rápida ---------- */
+.qa-split[hidden], .qa-type[hidden] { display: none; }
+.qa-edit .qa-del { color: var(--danger, #ff453a); background: transparent; font-weight: 600; padding: 0 10px; }
+.qa-edit .qa-actions .btn:last-child { flex: 1; }
+
+/* ---------- Movimientos: controles en una sola tarjeta y totales en una línea ---------- */
+.tx-search-card { padding: 10px 12px 12px; }
+.tx-search-card input[type="search"] { width: 100%; margin-bottom: 8px; }
+.tx-month-bare .btn { min-width: 44px; }
+.tx-totals { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; padding: 0 6px 10px; }
+.tx-totals > div { display: flex; align-items: baseline; gap: 6px; }
+.tx-totals span { font-size: 13px; color: var(--text-dim); }
+.tx-totals strong { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tx-totals .income strong { color: var(--income); }
+.tx-totals .expense strong { color: var(--expense); }
+.tx-totals .count { margin-left: auto; font-size: 13px; color: var(--text-dim); }

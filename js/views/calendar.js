@@ -125,7 +125,7 @@ async function renderCalendar(root) {
     ]);
     for (const ev of events) {
       card.appendChild(
-        el("div", { class: "list-item", style: "cursor:pointer;", onclick: () => openTransactionSheet({ existing: ev.tx, onSaved: () => Router.render() }) }, [
+        el("div", { class: "list-item", style: "cursor:pointer;", onclick: () => openQuickAdd({ existing: ev.tx, onSaved: () => Router.render() }) }, [
           el("div", { class: "icon" }, iconNode(ev.icon)),
           el("div", { class: "main" }, [
             el("div", { class: "title" }, ev.title),

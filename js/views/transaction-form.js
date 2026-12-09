@@ -7,7 +7,7 @@
  * El saldo de la cuenta siempre baja por el total; tu gasto real es solo tu parte.
  */
 
-async function openTransactionSheet({ existing = null, prefill = null, onSaved = null } = {}) {
+async function openTransactionSheet({ existing = null, draft = null, prefill = null, onSaved = null } = {}) {
   const session = await DB.openForm();                        // R1: este formulario conserva SU generación (la de la pantalla desde la que se abrió)
   const originalExisting = existing ? DB.snapshot(existing) : null;
   const accounts = (await DB.getAll("accounts")).filter((a) => !a.archived);
@@ -20,7 +20,8 @@ async function openTransactionSheet({ existing = null, prefill = null, onSaved =
   const habits = existing ? null : await loadSpendingHabits();
   const lastUsedAccount = habits && (prefill?.type || "expense") === "expense" ? accounts.find((a) => a.id === habits.lastAccountId) : null;
 
-  const data = existing || {
+  // draft: cambios aún sin guardar que vienen de la edición rápida (existing sigue siendo lo guardado, para ajustar saldos)
+  const data = existing ? (draft ? { ...existing, ...draft } : existing) : {
     type: prefill?.type || "expense",
     amountCents: prefill?.amountCents || 0,
     accountId: prefill?.accountId || lastUsedAccount?.id || accounts[0].id,
@@ -476,12 +477,8 @@ async function openTransactionSheet({ existing = null, prefill = null, onSaved =
   if (!existing && data.merchant && !data.categoryId) suggestCategoryNow();
 
   if (existing) {
-    sheet.querySelector("#f-delete").addEventListener("click", async () => {
-      if (!confirm("¿Eliminar esta transacción?")) return;
-      await deleteTransactionWithBalances(existing); // devuelve el monto al saldo de la cuenta
-      toast("Transacción eliminada", "success");
-      close();
-      if (onSaved) onSaved();
+    sheet.querySelector("#f-delete").addEventListener("click", () => {
+      confirmDeleteTransaction(existing, { onDone: () => { close(); if (onSaved) onSaved(); } });
     });
   }
 
@@ -843,6 +840,97 @@ async function deleteTransactionWithBalances(tx) {
   await DB.batch(ops);
 }
 
+
+/**
+ * ¿Es un movimiento "simple"? Sin reparto, domiciliado, reembolso, adjunto ni vínculos con otros registros.
+ * Solo esos se editan en la hoja rápida y se pueden restaurar con "Deshacer" (el resto usa el formulario completo).
+ */
+const SIMPLE_TX_KEYS = new Set(["id", "type", "amountCents", "accountId", "toAccountId", "categoryId", "merchant", "note", "date", "source", "createdAt", "balanceApplied"]);
+function txIsSimple(tx) {
+  if (!tx || !["expense", "income", "transfer"].includes(tx.type) || tx.balanceApplied === false) return false;
+  for (const [k, v] of Object.entries(tx)) {
+    if (SIMPLE_TX_KEYS.has(k)) continue;
+    if (v !== null && v !== undefined && v !== false && v !== 0) return false; // cualquier otro dato con valor: es un movimiento especial
+  }
+  return true;
+}
+
+/**
+ * Eliminar con confirmación clara: muestra QUÉ movimiento es y cómo cambiarán los saldos. Al confirmar, avisa con "Deshacer"
+ * (los movimientos simples se restauran con el mismo lote atómico que los crea, así los saldos vuelven exactamente a como estaban).
+ */
+async function confirmDeleteTransaction(tx, { onDone = null } = {}) {
+  const [accounts, categories] = await Promise.all([DB.getAll("accounts"), DB.getAll("categories")]);
+  const acc = (id) => accounts.find((a) => a.id === id);
+  const cat = categories.find((c) => c.id === tx.categoryId);
+  const isTransfer = tx.type === "transfer";
+  const title = isTransfer ? `Transferencia${tx.note ? ` · ${tx.note}` : ""}` : tx.merchant || (cat ? cat.name : "Sin descripción");
+  const sign = tx.type === "income" ? "+" : tx.type === "expense" ? "−" : "";
+  const money = Money.format(tx.amountCents);
+  const simple = txIsSimple(tx);
+  const effects = [];
+  if (tx.balanceApplied === false) effects.push("No cambia ningún saldo (movimiento importado).");
+  else if (tx.type === "expense") effects.push(`${acc(tx.accountId)?.name || "La cuenta"} recupera ${money}.`);
+  else if (tx.type === "income") effects.push(`${acc(tx.accountId)?.name || "La cuenta"} baja ${money}.`);
+  else if (isTransfer) {
+    effects.push(`${acc(tx.accountId)?.name || "La cuenta de origen"} recupera ${money}.`);
+    if (tx.toAccountId) effects.push(`${acc(tx.toAccountId)?.name || "La cuenta de destino"} baja ${money}.`);
+  }
+  if (!simple) effects.push("Esta eliminación no se podrá deshacer.");
+
+  const backdrop = el("div", { class: "sheet-backdrop del-backdrop" });
+  const sheet = el("div", { class: "sheet del-sheet", role: "dialog", "aria-modal": "true", "aria-label": "Eliminar movimiento" });
+  const close = () => backdrop.remove();
+  const confirmBtn = el("button", { type: "button", class: "btn btn-danger", id: "del-confirm" }, "Eliminar");
+  sheet.appendChild(el("div", { class: "sheet-header" }, [el("h2", {}, "¿Eliminar este movimiento?")]));
+  sheet.appendChild(el("div", { class: "del-card" }, [
+    el("div", { class: "del-main" }, [
+      el("div", { class: "del-title" }, title),
+      el("div", { class: "del-meta" }, [DateUtil.formatMedium(tx.date.slice(0, 10)), cat && !isTransfer ? cat.name : null, acc(tx.accountId)?.name].filter(Boolean).join(" · ")),
+    ]),
+    el("div", { class: `del-amount ${tx.type}` }, `${sign}${money}`),
+  ]));
+  sheet.appendChild(el("ul", { class: "del-effects" }, effects.map((t) => el("li", {}, t))));
+  sheet.appendChild(el("div", { class: "btn-row sheet-actions" }, [
+    el("button", { type: "button", class: "btn btn-secondary", id: "del-cancel", onclick: close }, "Cancelar"),
+    confirmBtn,
+  ]));
+  backdrop.appendChild(sheet);
+  backdrop.addEventListener("click", (e) => { if (e.target === backdrop) close(); });
+  document.body.appendChild(backdrop);
+
+  let busy = false;
+  confirmBtn.addEventListener("click", async () => {
+    if (busy) return;
+    busy = true;
+    confirmBtn.disabled = true;
+    try {
+      await deleteTransactionWithBalances(tx);
+    } catch (e) {
+      close();
+      throw e; // los errores de "cambió en otra pestaña" los explica el aviso general
+    }
+    close();
+    if (onDone) onDone();
+    const message = `Eliminado · ${title} ${money}`;
+    if (!simple) { toast(message, "success"); return; }
+    toast(message, "success", 8000, {
+      label: "Deshacer",
+      onClick: async () => {
+        try {
+          await DB.batch([{ op: "put", store: "transactions", obj: tx }, ...balanceOps(tx, +1)]);
+          toast("Movimiento restaurado", "success");
+          if (typeof Router !== "undefined" && Router.render) Router.render();
+        } catch (e) {
+          toast("No se pudo deshacer. Vuelve a registrarlo.", "error", 5000);
+        }
+      },
+    });
+  });
+}
+
 window.openTransactionSheet = openTransactionSheet;
+window.txIsSimple = txIsSimple;
+window.confirmDeleteTransaction = confirmDeleteTransaction;
 window.saveTransactionWithBalances = saveTransactionWithBalances;
 window.deleteTransactionWithBalances = deleteTransactionWithBalances;

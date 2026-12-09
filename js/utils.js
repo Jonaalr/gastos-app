@@ -170,16 +170,26 @@ function el(tag, attrs = {}, children = []) {
   return node;
 }
 
-function toast(message, type = "info", ms = 3000) {
-  const container = document.getElementById("toast-container");
+function toast(message, type = "info", ms = 3000, action = null) {
+  // Con acción ("Deshacer"): aparece abajo, al alcance del pulgar, y se puede tocar
+  let container = document.getElementById(action ? "toast-bottom" : "toast-container");
+  if (!container && action) {
+    container = el("div", { id: "toast-bottom" });
+    document.body.appendChild(container);
+  }
   if (!container) return;
-  const node = el("div", { class: `toast toast-${type}` }, message);
-  container.appendChild(node);
-  requestAnimationFrame(() => node.classList.add("show"));
-  setTimeout(() => {
+  const node = el("div", { class: `toast toast-${type}${action ? " toast-action" : ""}` }, action ? el("span", {}, message) : message);
+  const hide = () => {
     node.classList.remove("show");
     setTimeout(() => node.remove(), 250);
-  }, ms);
+  };
+  if (action) {
+    let used = false;
+    node.appendChild(el("button", { type: "button", class: "toast-btn", onclick: () => { if (used) return; used = true; hide(); action.onClick(); } }, action.label));
+  }
+  container.appendChild(node);
+  requestAnimationFrame(() => node.classList.add("show"));
+  setTimeout(hide, ms);
 }
 
 window.Money = Money;

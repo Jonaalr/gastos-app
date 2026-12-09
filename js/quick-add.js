@@ -145,7 +145,7 @@ function liftSheetAboveKeyboard(backdrop, sheet) {
  * capture (solo capturas): { amountStatus, candidates, merchantStatus, dateSource, dateNote, bankName } para marcar
  * lo leído, lo estimado y lo pendiente, y ofrecer los importes posibles.
  */
-async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
+async function openQuickAdd({ prefill = null, existing = null, onSaved = null } = {}) {
   const allAccounts = (await DB.getAll("accounts")).filter((a) => !a.archived);
   const accounts = expenseAccounts(allAccounts);
   if (accounts.length === 0) {
@@ -165,15 +165,30 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   const validIncome = inList(incomeAccounts);
   const validTransfer = inList(transferAccounts);
 
+  // Editar: los movimientos simples se corrigen aquí mismo (teclado, categoría, fecha, cuenta); el resto, en el formulario completo
+  const edit = !!existing;
+  if (edit) {
+    const catOk = !existing.categoryId || (existing.type === "income" ? incomeCategories : categories).some((c) => c.id === existing.categoryId);
+    const accOk = existing.type === "expense" ? validAccount(existing.accountId) : existing.type === "income" ? validIncome(existing.accountId)
+      : validTransfer(existing.accountId) && validTransfer(existing.toAccountId);
+    if (!txIsSimple(existing) || !catOk || !accOk || !/^\d{4}-\d{2}-\d{2}/.test(existing.date || "")) {
+      openTransactionSheet({ existing, onSaved });
+      return;
+    }
+    prefill = { amountCents: existing.amountCents, merchant: existing.type === "transfer" ? existing.note || "" : existing.merchant || "", date: existing.date.slice(0, 10), accountId: existing.accountId, categoryId: existing.categoryId, source: "edit" };
+  }
+  const originalExisting = edit ? DB.snapshot(existing) : null;
+  const session = edit ? await DB.openForm() : null;
+
   const today = DateUtil.todayISO();
   const state = {
     type: "expense",
     amount: "",
     date: (prefill?.date || today).slice(0, 10),
     // Si la captura reconoció el banco, esa cuenta manda; si no, se sugiere por historial
-    accountTouched: !!validAccount(prefill?.accountId),
-    categoryTouched: !!prefill?.categoryId,
-    incomeCatTouched: false,
+    accountTouched: edit || !!validAccount(prefill?.accountId),
+    categoryTouched: edit || !!prefill?.categoryId,
+    incomeCatTouched: edit,
   };
   if (prefill?.amountCents) {
     state.amount = (prefill.amountCents / 100).toFixed(2).replace(/\.00$/, "");
@@ -193,7 +208,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   let dupTxs = null; // gastos ya guardados, para avisar si esta captura parece repetida
 
   const backdrop = el("div", { class: "sheet-backdrop" });
-  const sheet = el("div", { class: `sheet qa-sheet qa-is-expense${cap ? " qa-cap" : ""}` });
+  const sheet = el("div", { class: `sheet qa-sheet qa-is-expense${cap ? " qa-cap" : ""}${edit ? " qa-edit" : ""}` });
   backdrop.appendChild(sheet);
   const unlift = liftSheetAboveKeyboard(backdrop, sheet);
   const close = () => {
@@ -223,10 +238,12 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
 
   sheet.innerHTML = `
     <div class="sheet-header qa-header">
-      <h2 id="qa-title">Nuevo gasto</h2>
+      <h2 id="qa-title">${edit ? "Editar movimiento" : "Nuevo gasto"}</h2>
       <div class="qa-tools">
-        <button type="button" class="qa-tool qa-only-expense" id="qa-capture">${svgIcon("camera", 16)}<span>Capturas</span></button>
-        <button type="button" class="qa-tool qa-only-expense" id="qa-voice">${svgIcon("mic", 16)}<span>Dictar</span></button>
+        ${edit
+          ? '<button type="button" class="qa-tool qa-del" id="qa-delete">Eliminar</button>'
+          : `<button type="button" class="qa-tool qa-only-expense" id="qa-capture">${svgIcon("camera", 16)}<span>Capturas</span></button>
+        <button type="button" class="qa-tool qa-only-expense" id="qa-voice">${svgIcon("mic", 16)}<span>Dictar</span></button>`}
         <button type="button" class="sheet-close" id="qa-close" aria-label="Cerrar">✕</button>
       </div>
     </div>
@@ -234,7 +251,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
 
     <div class="cap-dup qa-only-expense" id="cap-dup" hidden></div>
 
-    <div class="segmented qa-type">
+    <div class="segmented qa-type"${edit ? " hidden" : ""}>
       <button type="button" class="active" data-type="expense">Gasto</button>
       <button type="button" data-type="income">Ingreso</button>
       <button type="button" data-type="transfer">Transferencia</button>
@@ -260,9 +277,9 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
       <select id="qa-category-in">${catOpts(incomeCategories)}</select>
     </div>
 
-    <div class="qa-meta qa-only-expense">
+    <div class="qa-meta qa-only-expense${edit ? " qa-edit-meta" : ""}">
       <div class="qa-account"><select id="qa-account" aria-label="Cuenta">${opts(accounts)}</select></div>
-      <button type="button" class="qa-split" id="qa-split">${svgIcon("users", 16)}<span>Repartir</span></button>
+      <button type="button" class="qa-split" id="qa-split"${edit ? " hidden" : ""}>${svgIcon("users", 16)}<span>Repartir</span></button>
     </div>
     <div class="qa-meta qa-only-income">
       <div class="qa-account"><select id="qa-account-in" aria-label="Cuenta donde entra">${opts(incomeAccounts)}</select></div>
@@ -282,7 +299,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
 
     <div class="btn-row qa-actions sheet-actions">
       <button type="button" class="btn btn-secondary" id="qa-more">Más opciones</button>
-      <button type="button" class="btn" id="qa-save">Guardar</button>
+      <button type="button" class="btn" id="qa-save">${edit ? "Guardar cambios" : "Guardar"}</button>
     </div>
   `;
   document.body.appendChild(backdrop);
@@ -578,16 +595,18 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   const from0 = pairOk ? lt.accountId : validTransfer(habits.lastAccountId) || transferAccounts[0].id;
   setSelect(fromSel, from0);
   setSelect(toSel, pairOk ? lt.toAccountId : otherThan(from0) ?? from0);
+  if (edit && existing.type === "income") { setSelect(incAccSel, existing.accountId); setSelect(incCatSel, existing.categoryId); }
+  if (edit && existing.type === "transfer") { setSelect(fromSel, existing.accountId); setSelect(toSel, existing.toAccountId); }
   lastFrom = num(fromSel);
   lastTo = num(toSel);
   applying = false;
-  if (merchantInput.value.trim()) await applyHabit(merchantInput.value);
+  if (!edit && merchantInput.value.trim()) await applyHabit(merchantInput.value);
   drawAmount();
   drawChips();
   drawCats();
 
   // ---------- Tipo de movimiento (sin salir de la hoja) ----------
-  const TITLES = { expense: "Nuevo gasto", income: "Nuevo ingreso", transfer: "Nueva transferencia" };
+  const TITLES = edit ? { expense: "Editar gasto", income: "Editar ingreso", transfer: "Editar transferencia" } : { expense: "Nuevo gasto", income: "Nuevo ingreso", transfer: "Nueva transferencia" };
   const PLACEHOLDERS = { expense: "¿En dónde? (opcional)", income: "¿De dónde? (opcional)", transfer: "Descripción (opcional)" };
   function setType(type) {
     if (type === state.type) return;
@@ -604,6 +623,7 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     updateSaveState();
   }
   sheet.querySelectorAll(".qa-type button").forEach((btn) => btn.addEventListener("click", () => setType(btn.dataset.type)));
+  if (edit) { if (existing.type !== "expense") setType(existing.type); $("#qa-title").textContent = TITLES[existing.type]; }
 
   // ---------- Pasar al formulario completo ----------
   const currentPrefill = (extra = {}) => {
@@ -615,6 +635,12 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
   };
   const openFull = (extra) => {
     close();
+    if (edit) {
+      // Lo que ya corregiste aquí se conserva como borrador; lo guardado sigue siendo la referencia para los saldos
+      const c = currentPrefill();
+      openTransactionSheet({ existing: originalExisting, draft: { amountCents: c.amountCents, date: c.date, accountId: c.accountId, toAccountId: c.toAccountId ?? originalExisting.toAccountId, categoryId: c.categoryId ?? null, merchant: c.merchant ?? originalExisting.merchant, note: c.note ?? originalExisting.note }, onSaved });
+      return;
+    }
     openTransactionSheet({ prefill: currentPrefill(extra), onSaved });
   };
   $("#qa-more").addEventListener("click", () => openFull());
@@ -624,8 +650,12 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
     else { state.date = e.target.value; confirmField("date"); refreshDup(); }
   });
   $("#qa-close").addEventListener("click", close);
-  $("#qa-capture").addEventListener("click", () => { close(); pickCaptureImage(); });
-  $("#qa-voice").addEventListener("click", () => { close(); openVoiceSheet(); });
+  if (!edit) {
+    $("#qa-capture").addEventListener("click", () => { close(); pickCaptureImage(); });
+    $("#qa-voice").addEventListener("click", () => { close(); openVoiceSheet(); });
+  } else {
+    $("#qa-delete").addEventListener("click", () => confirmDeleteTransaction(originalExisting, { onDone: () => { close(); if (onSaved) onSaved(); } }));
+  }
 
   // Con teclado físico (iPad o computadora) también se escribe el monto directo
   const onKey = (e) => {
@@ -682,6 +712,24 @@ async function openQuickAdd({ prefill = null, onSaved = null } = {}) {
       msg = `Guardado · ${Money.format(amount)}${desc ? ` en ${desc}` : ""}`;
     }
     saving = true;
+    if (edit) {
+      // Conserva todo lo demás del movimiento (id, creación, origen…) y cambia solo lo corregido
+      const next = { ...originalExisting, type: record.type, amountCents: record.amountCents, date: record.date, accountId: record.accountId, toAccountId: record.toAccountId, categoryId: record.categoryId };
+      if (record.type === "transfer") next.note = record.note;
+      else next.merchant = record.merchant;
+      const same = ["amountCents", "date", "accountId", "toAccountId", "categoryId", "merchant", "note"].every((k) => (next[k] ?? null) === (originalExisting[k] ?? null));
+      if (same) { close(); return; }
+      try {
+        await session.guard(() => saveTransactionWithBalances(next, originalExisting));
+      } catch (e) {
+        saving = false;
+        throw e; // los errores de "cambió en otra pestaña" los explica el aviso general
+      }
+      toast("Cambios guardados", "success");
+      close();
+      if (onSaved) onSaved();
+      return;
+    }
     await saveTransactionWithBalances(record);
     toast(msg, "success");
     close();

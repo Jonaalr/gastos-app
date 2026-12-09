@@ -322,7 +322,7 @@ async function renderDashboard(root) {
   root.querySelectorAll(".list-item[data-tx-id]").forEach((row) => {
     row.addEventListener("click", async () => {
       const tx = await DB.get("transactions", parseInt(row.dataset.txId, 10));
-      openTransactionSheet({ existing: tx, onSaved: () => Router.render() });
+      openQuickAdd({ existing: tx, onSaved: () => Router.render() });
     });
   });
 }
