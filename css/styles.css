@@ -1382,11 +1382,15 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
   color: var(--text);
 }
 /* Categoría con un toque: las más usadas en una fila; "Más…" despliega todas */
-.qa-cats { display: flex; flex-wrap: wrap; gap: 8px 6px; margin-top: 10px; }
+.qa-cats { margin-top: 10px; }
+.sheet > .qa-cats { display: flex; align-items: center; width: calc(100% + 36px); max-width: none; margin-left: -18px; margin-right: -18px; }
+.qa-cats-row { display: flex; flex: 1 1 auto; min-width: 0; gap: 6px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding: 0 10px 2px 18px; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
+.qa-cats-row::-webkit-scrollbar { display: none; }
 .qa-cat { flex: 0 0 auto; margin: 0; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--text); }
 .qa-cat.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 .qa-cat-ico { font-size: 15px; line-height: 1; }
-.qa-cat-more { color: var(--accent); font-weight: 600; }
+.qa-cat-more { color: var(--accent); font-weight: 600; flex: 0 0 auto; margin: 0 18px 2px 0; }
 .qa-cat-more { height: 32px; padding-top: 0; padding-bottom: 0; box-sizing: border-box; }
 .qa-cat-more[hidden] { display: none; }
 .catpick-backdrop { z-index: 160; }
@@ -1744,29 +1748,14 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
 .qa-dup .cap-dup span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .qa-dup .qa-actions .btn-secondary { flex-basis: 30%; }
 .qa-dup #qa-save { white-space: nowrap; font-size: 15px; padding-left: 6px; padding-right: 6px; }
-/* Con avisos extra la hoja se compacta para que el teclado quepa completo:
-   en pantallas bajas siempre; en las altas solo cuando hay aviso de duplicado. */
 @media (max-height: 740px) {
   .qa-tight { max-height: 93vh; }
-  .qa-tight .qa-key { height: 31px; font-size: 19px; }
-  .qa-tight .qa-keypad { gap: 4px; margin-top: 5px; }
-  .qa-tight .qa-amount { font-size: 32px; padding: 2px 0; }
-  .qa-tight .qa-header { margin-bottom: 4px; }
-  .qa-tight .qa-type { margin-bottom: 2px; }
+  .qa-tight .qa-key { height: 33px; font-size: 19px; }
+  .qa-tight .qa-keypad { gap: 4px; margin-top: 6px; }
+  .qa-tight .qa-amount { font-size: 34px; padding: 4px 0; }
+  .qa-tight .qa-header { margin-bottom: 6px; }
+  .qa-tight .qa-type { margin-bottom: 4px; }
   .qa-tight .cap-src { margin-top: -2px; }
-  .qa-tight .qa-cats { gap: 5px; margin-top: 5px; }
-  .qa-tight .qa-cat { padding: 5px 11px; font-size: 12.5px; }
-  .qa-tight .qa-cat-more { height: 28px; }
-}
-@media (min-height: 741px) {
-  .qa-tight.qa-dup { max-height: 93vh; }
-  .qa-tight.qa-dup .qa-key { height: 33px; font-size: 19px; }
-  .qa-tight.qa-dup .qa-keypad { gap: 4px; margin-top: 6px; }
-  .qa-tight.qa-dup .qa-amount { font-size: 34px; padding: 4px 0; }
-  .qa-tight.qa-dup .qa-header { margin-bottom: 6px; }
-  .qa-tight.qa-dup .qa-type { margin-bottom: 4px; }
-  .qa-tight.qa-dup .cap-src { margin-top: -2px; }
-  .qa-tight.qa-dup .qa-cats { margin-top: 6px; }
 }
 /* Guardar deshabilitado (importe sin elegir) */
 #qa-save.is-blocked, #qa-save:disabled { opacity: 0.4; filter: saturate(0.4); pointer-events: none; }

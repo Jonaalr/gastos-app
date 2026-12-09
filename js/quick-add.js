@@ -271,7 +271,7 @@ async function openQuickAdd({ prefill = null, existing = null, onSaved = null } 
     <div class="cap-hints qa-only-expense" id="cap-hints" hidden></div>
     <div class="qa-chips qa-only-expense" id="qa-chips"></div>
 
-    <div class="qa-cats qa-not-transfer" id="qa-cats" role="group" aria-label="Categoría"><button type="button" class="chip qa-cat qa-cat-more" id="qa-cat-more" aria-haspopup="dialog">＋ Más</button></div>
+    <div class="qa-cats qa-not-transfer" id="qa-cats" role="group" aria-label="Categoría"><div class="qa-cats-row" id="qa-cats-row"></div><button type="button" class="chip qa-cat qa-cat-more" id="qa-cat-more" aria-haspopup="dialog">＋ Más</button></div>
     <div class="qa-hidden" aria-hidden="true">
       <select id="qa-category">${catOpts(categories)}</select>
       <select id="qa-category-in">${catOpts(incomeCategories)}</select>
@@ -449,17 +449,16 @@ async function openQuickAdd({ prefill = null, existing = null, onSaved = null } 
     k.byId = new Map(k.list.map((c) => [c.id, c]));
     k.ranked = [...k.top.filter((id) => k.byId.has(id)), ...k.list.map((c) => c.id).filter((id) => !k.top.includes(id))];
   }
-  const TOP_CATS = 5;
-  function drawCats() {
-    const box = $("#qa-cats");
+  function drawCats(reveal) {
+    const box = $("#qa-cats-row");
     const moreBtn = $("#qa-cat-more");
     const k = kinds[state.type];
-    box.querySelectorAll(".qa-cat:not(.qa-cat-more)").forEach((n) => n.remove());
+    const keepLeft = box.scrollLeft;
+    box.innerHTML = "";
     if (!k) return;
     const current = num(k.sel);
-    let ids = k.ranked.slice(0, TOP_CATS);
-    if (current && !ids.includes(current)) ids = [current, ...ids]; // la elegida siempre visible
-    for (const id of ids) {
+    let activeChip = null;
+    for (const id of k.ranked) {
       const c = k.byId.get(id);
       if (!c) continue;
       const on = id === current;
@@ -471,10 +470,16 @@ async function openQuickAdd({ prefill = null, existing = null, onSaved = null } 
         k.touch();
         setSelect(k.sel, on ? "" : id); // tocar la elegida la quita (Sin categoría)
       });
-      box.insertBefore(chip, moreBtn);
+      if (on) activeChip = chip;
+      box.appendChild(chip);
     }
     moreBtn.hidden = !k.ranked.length;
     moreBtn.onclick = () => openCatPicker(k);
+    box.scrollLeft = keepLeft; // redibujar no debe mover la fila
+    if (reveal && activeChip) {
+      const r = activeChip.getBoundingClientRect(), br = box.getBoundingClientRect();
+      if (r.left < br.left + 18 || r.right > br.right - 18) box.scrollLeft += r.left - br.left - 18;
+    }
   }
 
   // Ventana con todas las categorías; al elegir una vuelve al registro rápido con ella marcada.
@@ -487,7 +492,7 @@ async function openQuickAdd({ prefill = null, existing = null, onSaved = null } 
       k.touch();
       setSelect(k.sel, id === null ? "" : id);
       close();
-      drawCats();
+      drawCats(true);
     };
     popup.appendChild(el("div", { class: "catpick-head" }, [
       el("div", { class: "catpick-title" }, "Categorías"),
@@ -603,7 +608,7 @@ async function openQuickAdd({ prefill = null, existing = null, onSaved = null } 
   if (!edit && merchantInput.value.trim()) await applyHabit(merchantInput.value);
   drawAmount();
   drawChips();
-  drawCats();
+  drawCats(edit);
 
   // ---------- Tipo de movimiento (sin salir de la hoja) ----------
   const TITLES = edit ? { expense: "Editar gasto", income: "Editar ingreso", transfer: "Editar transferencia" } : { expense: "Nuevo gasto", income: "Nuevo ingreso", transfer: "Nueva transferencia" };
@@ -617,7 +622,8 @@ async function openQuickAdd({ prefill = null, existing = null, onSaved = null } 
     $("#qa-title").textContent = TITLES[type];
     merchantInput.placeholder = PLACEHOLDERS[type];
     if (type === "expense") drawChips();
-    drawCats();
+    $("#qa-cats-row").scrollLeft = 0;
+    drawCats(edit);
     drawTransferInfo();
     refreshDup();
     updateSaveState();
