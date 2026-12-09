@@ -4,7 +4,7 @@
  * Los DATOS viven en IndexedDB, no aquí — este archivo solo cachea código.
  */
 
-const CACHE_NAME = "gastos-app-v263";
+const CACHE_NAME = "gastos-app-v264";
 const ASSETS = [
   "./",
   "./index.html",

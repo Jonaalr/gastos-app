@@ -1384,7 +1384,7 @@ body[data-route="/import"] #imp-review { padding-bottom: 130px; }
 /* Categoría con un toque: las más usadas en una fila; "Más…" despliega todas */
 .qa-cats { margin-top: 10px; }
 .sheet > .qa-cats { display: flex; align-items: center; width: calc(100% + 36px); max-width: none; margin-left: -18px; margin-right: -18px; }
-.qa-cats-row { display: flex; flex: 1 1 auto; min-width: 0; gap: 6px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding: 0 10px 2px 18px; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+.qa-cats-row { touch-action: pan-x pan-y; display: flex; flex: 1 1 auto; min-width: 0; gap: 6px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding: 0 10px 2px 18px; scrollbar-width: none; -webkit-overflow-scrolling: touch;
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
 .qa-cats-row::-webkit-scrollbar { display: none; }
 .qa-cat { flex: 0 0 auto; margin: 0; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--text); }

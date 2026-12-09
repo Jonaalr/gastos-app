@@ -101,14 +101,25 @@
 
   // Mientras hay una hoja abierta, el dedo no mueve la página de atrás.
   // Solo se permite el desplazamiento de la propia lista (si todavía puede moverse en esa dirección).
-  let lastY = null;
-  document.addEventListener("touchstart", (e) => { lastY = e.touches[0].clientY; }, { passive: true });
+  let lastY = null, lastX = null;
+  document.addEventListener("touchstart", (e) => { lastY = e.touches[0].clientY; lastX = e.touches[0].clientX; }, { passive: true });
   document.addEventListener("touchmove", (e) => {
     if (!document.querySelector(".sheet-backdrop")) return;
     const y = e.touches[0].clientY;
     const dy = lastY === null ? 0 : y - lastY; // > 0: el dedo baja (la lista sube)
-    lastY = y;
+    const x = e.touches[0].clientX;
+    const dx = lastX === null ? 0 : x - lastX;
+    lastY = y; lastX = x;
     let n = e.target;
+    if (Math.abs(dx) > Math.abs(dy)) { // gesto horizontal: solo se permite dentro de una fila desplazable
+      while (n && n.nodeType === 1 && n !== document.body) {
+        if (/(auto|scroll)/.test(getComputedStyle(n).overflowX) && n.scrollWidth > n.clientWidth + 1) return;
+        n = n.parentElement;
+      }
+      if (e.cancelable) e.preventDefault();
+      return;
+    }
+    n = e.target;
     while (n && n.nodeType === 1 && n !== document.body) {
       const cs = getComputedStyle(n);
       if (/(auto|scroll)/.test(cs.overflowY) && n.scrollHeight > n.clientHeight + 1) {
